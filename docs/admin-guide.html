@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Kishindo Conservation Reserve — Administrator User Guide</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Montserrat:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 18mm 16mm 18mm 16mm;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Montserrat', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      font-size: 10.5pt;
+      line-height: 1.55;
+      color: #1F2421;
+      background: #FFFFFF;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ── Typography ── */
+    h1, h2, h3, h4 {
+      font-family: 'Cormorant Garamond', Georgia, serif;
+      color: #141715;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      font-weight: 600;
+    }
+    h1 { font-size: 24pt; line-height: 1.15; margin-bottom: 4px; }
+    h2 { font-size: 15pt; margin-top: 18pt; margin-bottom: 8pt; border-bottom: 1.5pt solid #E6E1D8; padding-bottom: 3pt; color: #BC5E22; }
+    h3 { font-size: 12pt; margin-top: 12pt; margin-bottom: 5pt; color: #1F2421; }
+    p { margin-bottom: 7pt; }
+
+    /* ── Layout & Header ── */
+    .header-banner {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 2pt solid #D37233;
+      padding-bottom: 14pt;
+      margin-bottom: 16pt;
+    }
+    .header-logo {
+      height: 52px;
+      object-fit: contain;
+    }
+    .header-meta {
+      text-align: right;
+      font-size: 8.5pt;
+      color: #6E6B65;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+    }
+    .header-meta strong {
+      color: #D37233;
+      font-size: 10pt;
+      display: block;
+    }
+
+    /* ── Credential Callout Box ── */
+    .credential-card {
+      background: #FAF9F6;
+      border: 1.5pt solid #DFD9CE;
+      border-left: 4pt solid #D37233;
+      padding: 10pt 14pt;
+      margin: 10pt 0 14pt;
+      border-radius: 4px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10pt;
+    }
+    .cred-item { font-size: 9.5pt; }
+    .cred-label { font-size: 7.5pt; text-transform: uppercase; letter-spacing: 0.14em; color: #6E6B65; display: block; font-weight: 600; }
+    .cred-val { font-size: 11pt; font-weight: 700; color: #141715; font-family: monospace; }
+
+    /* ── Badges & Alerts ── */
+    .badge {
+      display: inline-block;
+      padding: 2pt 6pt;
+      font-size: 7.5pt;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      border-radius: 3px;
+    }
+    .badge-admin { background: rgba(211,114,51,0.15); color: #BC5E22; border: 1pt solid #D37233; }
+    .badge-anchor { background: rgba(110,120,96,0.15); color: #4F5843; border: 1pt solid #6E7860; }
+
+    .callout {
+      background: #F0ECE4;
+      border-left: 3pt solid #6E7860;
+      padding: 8pt 12pt;
+      margin: 10pt 0;
+      font-size: 9.5pt;
+      border-radius: 2px;
+    }
+    .callout-title { font-weight: 700; color: #141715; margin-bottom: 2pt; font-size: 9pt; text-transform: uppercase; letter-spacing: 0.08em; }
+
+    /* ── Tables ── */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 9pt;
+      margin: 9pt 0 13pt;
+    }
+    th {
+      background: #E6E1D8;
+      color: #141715;
+      text-align: left;
+      padding: 6pt 8pt;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      font-size: 7.5pt;
+      border-top: 1pt solid #DFD9CE;
+      border-bottom: 1.5pt solid #DFD9CE;
+    }
+    td {
+      padding: 6pt 8pt;
+      border-bottom: 1pt solid #DFD9CE;
+      vertical-align: top;
+    }
+    tr:nth-child(even) td { background: #FAF9F6; }
+    .code-pill {
+      font-family: monospace;
+      font-size: 8.5pt;
+      background: #EBE6DF;
+      padding: 1pt 4pt;
+      border-radius: 3px;
+      color: #141715;
+      font-weight: 600;
+    }
+
+    /* ── Page Break Utilities ── */
+    .page-break { page-break-after: always; }
+    .avoid-break { page-break-inside: avoid; }
+
+    /* ── Footer ── */
+    .doc-footer {
+      border-top: 1pt solid #DFD9CE;
+      margin-top: 18pt;
+      padding-top: 8pt;
+      text-align: center;
+      font-size: 7pt;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: #6E6B65;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <!-- HEADER & COVER BANNER -->
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <div class="header-banner">
+    <div>
+      <img src="../kishindo-logo.png" alt="Kishindo Conservation Reserve" class="header-logo">
+      <h1 style="margin-top: 6pt;">Administrator User Guide</h1>
+      <p style="font-size: 10pt; color: #6E6B65; font-style: italic;">Lodge Operations, Team Governance & NightsBridge Data Engineering</p>
+    </div>
+    <div class="header-meta">
+      <strong>Kishindo Canyon Lodge</strong>
+      Operating System: AGY 2.0 Web Engine<br>
+      Live Portal: <span class="code-pill">/admin</span><br>
+      Access Level: <span class="badge badge-admin">Admin Role</span>
+    </div>
+  </div>
+
+  <!-- Primary Credentials Box -->
+  <div class="credential-card">
+    <div class="cred-item">
+      <span class="cred-label">Admin Portal Location</span>
+      <span class="cred-val">https://kishindo-guests.pages.dev/admin</span>
+    </div>
+    <div class="cred-item">
+      <span class="cred-label">Default Administrative Email</span>
+      <span class="cred-val">reservations@kishindowild.com</span>
+    </div>
+    <div class="cred-item">
+      <span class="cred-label">Default Access Password</span>
+      <span class="cred-val">Kishindo@2026</span>
+    </div>
+  </div>
+
+  <!-- ── 1. ROLE GOVERNANCE ── -->
+  <h2>1. Role Architecture & Governance</h2>
+  <p>
+    The Kishindo Operations Engine implements strict, role-based segregation between administrative governance and front-of-house lodge hospitality:
+  </p>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 20%;">Permission Scope</th>
+        <th style="width: 40%;">Admin Role (<span class="badge badge-admin">Admin</span>)</th>
+        <th style="width: 40%;">Anchor Role (<span class="badge badge-anchor">Anchor</span>)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Primary Purpose</strong></td>
+        <td>General Managers, Operations Directors, Reservations Governance.</td>
+        <td>Lodge Anchors, Hosts, Executive Chefs, and Safari Coordinators.</td>
+      </tr>
+      <tr>
+        <td><strong>Team Management</strong></td>
+        <td><strong>Full Authority:</strong> Add, edit roles, and delete team accounts under <span class="code-pill">👥 Manage Team</span>.</td>
+        <td><strong>Restricted:</strong> Team management button hidden; cannot modify user accounts.</td>
+      </tr>
+      <tr>
+        <td><strong>Reservation Deletion</strong></td>
+        <td><strong>Permanent Deletion:</strong> Can purge bookings & guest responses via <span class="code-pill">🗑️ Delete Booking</span>.</td>
+        <td><strong>Cancellation Only:</strong> Can mark as cancelled; cannot delete records from database.</td>
+      </tr>
+      <tr>
+        <td><strong>NightsBridge Import</strong></td>
+        <td><strong>Full Access:</strong> Batch import, multi-suite allocation, and deduplication.</td>
+        <td><strong>Full Access:</strong> Batch import, multi-suite allocation, and deduplication.</td>
+      </tr>
+      <tr>
+        <td><strong>Reporting & Audit</strong></td>
+        <td>Multi-sheet Excel, JSON backups, and full operator email audit trails.</td>
+        <td>Multi-sheet Excel, operations copy-paste briefs, and email dispatcher.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- ── 2. TEAM MANAGEMENT ── -->
+  <div class="avoid-break">
+    <h2>2. Managing Team Accounts & User Roles</h2>
+    <p>
+      Admins manage accounts via the <strong>Manage Team</strong> panel on the top dashboard bar:
+    </p>
+    <ol style="margin-left: 18pt; margin-bottom: 8pt; font-size: 9.5pt;">
+      <li style="margin-bottom: 3pt;">Click <strong>👥 Manage Team</strong> in the dashboard navigation bar.</li>
+      <li style="margin-bottom: 3pt;"><strong>Active Team Roster:</strong> Review existing users, verified email addresses, and assigned role badges.</li>
+      <li style="margin-bottom: 3pt;"><strong>Adding New Staff:</strong> Input Full Name, unique Email Address, password (min 6 characters), and select either <span class="code-pill">Admin Role</span> or <span class="code-pill">Anchor Role</span>.</li>
+      <li style="margin-bottom: 3pt;"><strong>Uniqueness Protection:</strong> The system enforces unique email addresses. If an existing email is entered, an alert prompts confirmation to update their role instead of creating duplicate accounts.</li>
+      <li><strong>Removing Staff:</strong> Click <strong>Remove</strong> to instantly revoke access. Admins cannot delete their own active session.</li>
+    </ol>
+  </div>
+
+  <div class="callout avoid-break">
+    <div class="callout-title">Forgot Password Procedure</div>
+    On the login screen at <span class="code-pill">/admin</span>, clicking <strong>Forgot password?</strong> prompts for the user's registered staff email. When connected to cloud authentication, an automated reset link is dispatched. In offline local storage mode, administrative fallback guidance is displayed to reset via Manage Team.
+  </div>
+
+  <div class="page-break"></div>
+
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <!-- PAGE 2: NIGHTSBRIDGE SPECIFICATIONS -->
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <div class="header-banner" style="margin-bottom: 10pt; padding-bottom: 8pt;">
+    <div>
+      <span style="font-size: 8pt; letter-spacing: 0.14em; text-transform: uppercase; color: #D37233; font-weight: 700;">NightsBridge Import Specification</span>
+      <h2 style="margin: 0; padding: 0; border: none; font-size: 16pt;">NightsBridge CSV Field Mapping</h2>
+    </div>
+    <div class="header-meta">Kishindo Ingestion Engine v2.4</div>
+  </div>
+
+  <p style="font-size: 9.5pt;">
+    The Kishindo importer accepts raw CSV reports exported directly from NightsBridge PMS. Below is the complete specification of all recognized fields, column aliases, format rules, and intelligent fallback logic:
+  </p>
+
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 18%;">Target System Field</th>
+        <th style="width: 32%;">Recognized Column Aliases in CSV</th>
+        <th style="width: 18%;">Expected Data Format</th>
+        <th style="width: 32%;">Parser Safeguards & Fallbacks</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Booking ID (NBID)</strong><br><span class="badge badge-admin">Required</span></td>
+        <td>
+          <span class="code-pill">Booking Number</span>, <span class="code-pill">Booking No</span>, <span class="code-pill">Booking ID</span>, <span class="code-pill">NB Booking ID</span>, <span class="code-pill">NightsBridge Booking ID</span>, <span class="code-pill">NBID</span>, <span class="code-pill">BBID</span>, <span class="code-pill">Reservation No</span>, <span class="code-pill">Ref</span>
+        </td>
+        <td>Numeric ID string (e.g. <span class="code-pill">116057573</span>)</td>
+        <td>
+          <strong>Priority Matching:</strong> Strictly ignores <span class="code-pill">Agent Ref</span>, <span class="code-pill">Property Ref</span>, and <span class="code-pill">Invoice Ref</span>. Strips non-digit prefixes automatically.
+        </td>
+      </tr>
+      <tr>
+        <td><strong>Customer / Client Number</strong><br><span class="badge badge-anchor">Recommended</span></td>
+        <td>
+          <span class="code-pill">Customer Number</span>, <span class="code-pill">Client Number</span>, <span class="code-pill">Customer No</span>, <span class="code-pill">Client No</span>, <span class="code-pill">Customer ID</span>, <span class="code-pill">Client ID</span>, <span class="code-pill">Guest Number</span>
+        </td>
+        <td>Alphanumeric ID (e.g. <span class="code-pill">C-48210</span>)</td>
+        <td>
+          Captured cleanly alongside NBID, displayed in reservation cards/details, and exported in CSV/Excel sheets.
+        </td>
+      </tr>
+      <tr>
+        <td><strong>Lead Guest Name</strong></td>
+        <td>
+          <span class="code-pill">Guest Name</span>, <span class="code-pill">Client Name</span>, <span class="code-pill">Customer Name</span>, <span class="code-pill">Lead Guest</span>, <span class="code-pill">Contact Name</span>, <span class="code-pill">Name</span>, <span class="code-pill">Guest</span>
+        </td>
+        <td>Full Name string (e.g. <span class="code-pill">Emily Carter</span>)</td>
+        <td>Excludes agent/agency names. Defaults to <span class="code-pill">Valued Guest</span> if omitted.</td>
+      </tr>
+      <tr>
+        <td><strong>Lead Guest Email</strong></td>
+        <td>
+          <span class="code-pill">Guest Email</span>, <span class="code-pill">Client Email</span>, <span class="code-pill">Customer Email</span>, <span class="code-pill">Email</span>, <span class="code-pill">Mail</span>
+        </td>
+        <td>Email address format</td>
+        <td>Used for pre-arrival invitation & PIN dispatch. Excludes agency emails.</td>
+      </tr>
+      <tr>
+        <td><strong>Check-In Date</strong><br><span class="badge badge-admin">Required</span></td>
+        <td>
+          <span class="code-pill">Check-in Date</span>, <span class="code-pill">Check-in</span>, <span class="code-pill">Arrival Date</span>, <span class="code-pill">Arrival</span>, <span class="code-pill">Start Date</span>, <span class="code-pill">From Date</span>, <span class="code-pill">From</span>, <span class="code-pill">Arr</span>
+        </td>
+        <td><span class="code-pill">YYYY-MM-DD</span> or <span class="code-pill">DD/MM/YYYY</span> or <span class="code-pill">DD-MM-YYYY</span> or <span class="code-pill">14 Dec 2026</span></td>
+        <td>
+          <strong>Anti-Collision Guard:</strong> Excludes deposit, total, amount, paid, cost, rate, and fee columns.
+        </td>
+      </tr>
+      <tr>
+        <td><strong>Check-Out Date</strong><br><span class="badge badge-admin">Required</span></td>
+        <td>
+          <span class="code-pill">Check-out Date</span>, <span class="code-pill">Check-out</span>, <span class="code-pill">Departure Date</span>, <span class="code-pill">Departure</span>, <span class="code-pill">End Date</span>, <span class="code-pill">Depart Date</span>, <span class="code-pill">To Date</span>, <span class="code-pill">To</span>
+        </td>
+        <td>Same date formats as Check-In</td>
+        <td>
+          <strong>Strict Exclusion:</strong> Will NEVER match payment columns (<span class="code-pill">Total Amount</span>, <span class="code-pill">Paid to Date</span>, <span class="code-pill">Deposit</span>). Rejects currency & decimals.
+        </td>
+      </tr>
+      <tr>
+        <td><strong>Room / Suite</strong><br><span class="badge badge-admin">Required</span></td>
+        <td>
+          <span class="code-pill">Room</span>, <span class="code-pill">Unit</span>, <span class="code-pill">Room Name</span>, <span class="code-pill">Unit Name</span>, <span class="code-pill">Suite Type</span>, <span class="code-pill">Accommodation</span>, <span class="code-pill">Room Type</span>
+        </td>
+        <td>Text containing suite designation</td>
+        <td>
+          <strong>Sanctuary Mapping:</strong><br>
+          • <span class="code-pill">Tibo</span> / Suite 1 / Room 1 → Suite 1 (Tibo)<br>
+          • <span class="code-pill">Ussuri</span> / Suite 2 / Room 2 → Suite 2 (Ussuri)<br>
+          • <span class="code-pill">Zaria</span> / Suite 3 / Room 3 → Suite 3 (Zaria)<br>
+          • <span class="code-pill">Guide</span> / Suite 4 / Photo Guide → Suite 4 (Guide's Room)
+        </td>
+      </tr>
+      <tr>
+        <td><strong>Adults</strong></td>
+        <td><span class="code-pill">Adults</span>, <span class="code-pill">Adult</span>, <span class="code-pill">Pax Adults</span></td>
+        <td>Integer (e.g. <span class="code-pill">2</span>)</td>
+        <td rowspan="2">
+          <strong>Children Included:</strong> Total party size is automatically computed as <span class="code-pill">Adults + Children</span>. Children are never omitted.
+        </td>
+      </tr>
+      <tr>
+        <td><strong>Children</strong></td>
+        <td><span class="code-pill">Children</span>, <span class="code-pill">Child</span>, <span class="code-pill">Kids</span>, <span class="code-pill">Infants</span>, <span class="code-pill">Pax Children</span></td>
+        <td>Integer (e.g. <span class="code-pill">2</span>)</td>
+      </tr>
+      <tr>
+        <td><strong>Total Pax (Fallback)</strong></td>
+        <td><span class="code-pill">Total Pax</span>, <span class="code-pill">Total Guests</span>, <span class="code-pill">Total Persons</span>, <span class="code-pill">Pax</span>, <span class="code-pill">Guests</span>, <span class="code-pill">Occupancy</span></td>
+        <td>Integer (e.g. <span class="code-pill">4</span>)</td>
+        <td>Evaluated if separate Adults/Children columns are not present. Defaults to 2 if missing.</td>
+      </tr>
+      <tr>
+        <td><strong>Booking Status</strong></td>
+        <td><span class="code-pill">Booking Status</span>, <span class="code-pill">Status</span>, <span class="code-pill">State</span></td>
+        <td>Status string</td>
+        <td>
+          Maps keywords: <span class="code-pill">cancel</span> → Cancelled; <span class="code-pill">provisional/quote</span> → Provisional; <span class="code-pill">paid/settled</span> → Sanctuary Ready; Else → Confirmed.
+        </td>
+      </tr>
+      <tr>
+        <td><strong>Agent / Channel</strong></td>
+        <td><span class="code-pill">Agent</span>, <span class="code-pill">Agency</span>, <span class="code-pill">Source</span>, <span class="code-pill">Channel</span>, <span class="code-pill">Company</span>, <span class="code-pill">Tour Operator</span>, <span class="code-pill">DMC</span></td>
+        <td>Company name string</td>
+        <td>Classifies booking as <span class="code-pill">Agent</span> or <span class="code-pill">Direct</span>. Populates agent callout box.</td>
+      </tr>
+      <tr>
+        <td><strong>Agent Email</strong></td>
+        <td><span class="code-pill">Agent Email</span>, <span class="code-pill">Agency Email</span>, <span class="code-pill">Channel Mail</span>, <span class="code-pill">Company Email</span></td>
+        <td>Email address format</td>
+        <td>Captured in agent contact record for B2B reservation correspondence.</td>
+      </tr>
+      <tr>
+        <td><strong>Agent Reference</strong></td>
+        <td><span class="code-pill">Agent Ref</span>, <span class="code-pill">Agent Reference</span>, <span class="code-pill">Channel Ref</span>, <span class="code-pill">Agency Ref</span></td>
+        <td>Alphanumeric dossier ref (e.g. <span class="code-pill">TEARS-99</span>)</td>
+        <td>Logged in reservation notes and operational audit trail.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- ── MULTI-ROOM DEDUPLICATION RULES ── -->
+  <div class="callout avoid-break" style="background: #FAF9F6; border-left: 3pt solid #D37233;">
+    <div class="callout-title">Multi-Room Deduplication Engine: (NBID + Suite)</div>
+    In NightsBridge reports, multi-room bookings export as multiple rows with the same Booking Number / NBID. 
+    The Kishindo importer processes each line under the composite key <strong>(NBID + Room)</strong>:
+    <ul style="margin-left: 14pt; margin-top: 4pt; font-size: 9pt;">
+      <li><strong>Row 1 (NBID 116057573, Ussuri):</strong> Creates the reservation and allocates Suite 2 (Ussuri) with its own PIN.</li>
+      <li><strong>Row 2 (NBID 116057573, Tibo):</strong> Detects matching NBID, adds Suite 1 (Tibo) with its own unique PIN, and updates pax.</li>
+      <li><strong>Row 3 (NBID 116057573, Ussuri):</strong> Identifies duplicate room under same NBID and safely skips the row.</li>
+    </ul>
+  </div>
+
+  <div class="page-break"></div>
+
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <!-- PAGE 3: AUDIT TRAIL & SYSTEM INTEGRITY -->
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <div class="header-banner" style="margin-bottom: 10pt; padding-bottom: 8pt;">
+    <div>
+      <span style="font-size: 8pt; letter-spacing: 0.14em; text-transform: uppercase; color: #D37233; font-weight: 700;">Governance & Accountability</span>
+      <h2 style="margin: 0; padding: 0; border: none; font-size: 16pt;">Email-Based Audit Trail & Data Integrity</h2>
+    </div>
+    <div class="header-meta">Audit Standards v2.4</div>
+  </div>
+
+  <h2>3. Complete Email-Based Audit Trail</h2>
+  <p>
+    For strict institutional governance and auditability, all actions executed inside the Operations Portal are indelibly stamped with the operating user's verified email address:
+  </p>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 25%;">Operational Action</th>
+        <th style="width: 35%;">Audit Field Stamped</th>
+        <th style="width: 40%;">Governance Logged</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Manual Reservation Creation</strong></td>
+        <td><span class="code-pill">createdBy</span>, <span class="code-pill">createdAt</span></td>
+        <td>Logs the creator's email address and exact timestamp on the booking record.</td>
+      </tr>
+      <tr>
+        <td><strong>Reservation Updates & Rooming</strong></td>
+        <td><span class="code-pill">updatedBy</span>, <span class="code-pill">updatedAt</span></td>
+        <td>Captures the user modifying dates, guest counts, bed setups, or suite allocations.</td>
+      </tr>
+      <tr>
+        <td><strong>NightsBridge Batch Ingestion</strong></td>
+        <td><span class="code-pill">importedBy</span>, <span class="code-pill">notes</span></td>
+        <td>Records the operator's email alongside the NightsBridge agency and dossier reference.</td>
+      </tr>
+      <tr>
+        <td><strong>Booking Cancellation</strong></td>
+        <td><span class="code-pill">cancelledBy</span>, <span class="code-pill">stage</span></td>
+        <td>Stamps the anchor or admin user changing status to <span class="code-pill">Cancelled</span>.</td>
+      </tr>
+      <tr>
+        <td><strong>Permanent Deletion (Admin Only)</strong></td>
+        <td>Browser Confirmation Log & Deletion Audit</td>
+        <td>Requires dual confirmation with NBID and guest name verification prior to purge.</td>
+      </tr>
+      <tr>
+        <td><strong>Team Governance</strong></td>
+        <td><span class="code-pill">staff_users</span> registry</td>
+        <td>Logs creation timestamp and assigned role level for every staff account.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>4. Zero Data Deletion Policy</h2>
+  <div class="callout" style="border-left: 3pt solid #A84232; background: rgba(168,66,50,0.06);">
+    <div class="callout-title" style="color: #A84232;">Permanent Live Data Preservation Rule</div>
+    From this point forward, <strong>no automated scripts or background routines may purge live data</strong>. 
+    When clearing test records prior to live operations, the database engine acknowledges the clean state (<span class="code-pill">kishindo_initialized</span>) and will <strong>never re-seed demo bookings</strong>.
+  </div>
+
+  <h2>5. Operational Export & Reporting Suite</h2>
+  <ul style="margin-left: 18pt; font-size: 9.5pt; line-height: 1.6;">
+    <li><strong>📊 Multi-Sheet Excel Workbook (<span class="code-pill">.xlsx</span>):</strong> Generates three formatted tabs: Master Bookings, Dietary & Medical Kitchen Summary, and Arrival Transfer Logistics.</li>
+    <li><strong>⬇ JSON Database Backup:</strong> Exports the entire Firestore/LocalStorage collection for offline disaster recovery.</li>
+    <li><strong>🖨 Printable Registration PDF:</strong> Accessible inside every booking detail card, formatted cleanly for physical check-in and lodge guest files.</li>
+  </ul>
+
+  <div class="doc-footer">
+    Kishindo Conservation Reserve · African Wilderness Sanctuary · Free State Karoo<br>
+    ATTA · Cheetah Metapopulation Initiative · SATSA · Endangered Wildlife Trust
+  </div>
+
+</body>
+</html>

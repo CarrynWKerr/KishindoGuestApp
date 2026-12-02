@@ -39,7 +39,7 @@
       <div class="header-actions" style="display:flex;align-items:center;gap:10px;">
         <span id="staffUserRolePill" class="badge-status badge-ready" style="display:none;font-size:11px;font-weight:600;padding:4px 12px;"></span>
         <button id="headerLogoutBtn" class="btn btn-outline btn-sm no-print" onclick="window.KishindoApp.logout()" style="display:none;">Log Out</button>
-        <a href="/" class="btn btn-outline btn-sm no-print">Guest Login</a>
+        <a href="/" target="_blank" rel="noopener" class="btn btn-outline btn-sm no-print">Guest Login ↗</a>
         <a href="https://kishindowild.com/" target="_blank" class="btn btn-outline btn-sm no-print">Website</a>
       </div>
     </div>
@@ -64,11 +64,14 @@
           <form onsubmit="event.preventDefault(); window.KishindoApp.handleStaffLoginEmail();">
             <div class="field-group">
               <label class="field-label">Email Address <span class="req">*</span></label>
-              <input type="email" id="staffEmail" placeholder="your-email@kishindo.com" required autocomplete="username" autofocus>
+              <input type="email" id="staffEmail" placeholder="reservations@kishindowild.com" required autocomplete="username" autofocus>
             </div>
             <div class="field-group" style="margin-top: 18px;">
-              <label class="field-label">Password <span class="req">*</span></label>
-              <input type="password" id="staffPassword" placeholder="••••••••" required autocomplete="current-password">
+              <div style="display:flex; justify-content:space-between; align-items:center;">
+                <label class="field-label" style="margin-bottom:0;">Password <span class="req">*</span></label>
+                <a href="#" onclick="event.preventDefault(); window.KishindoApp.handleForgotPassword();" style="font-size:11px; color:var(--brand-ochre); text-decoration:none; font-weight:600;">Forgot password?</a>
+              </div>
+              <input type="password" id="staffPassword" placeholder="••••••••" required autocomplete="current-password" style="margin-top:6px;">
             </div>
             <div id="staffAuthError" class="error-banner" style="margin-top:14px;"></div>
             <button type="submit" class="btn btn-primary btn-full" style="margin-top: 22px;">Access Lodge Operations →</button>
@@ -76,7 +79,7 @@
 
           <div style="margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--border-light); text-align: center;">
             <span style="font-size: 13px; color: var(--charcoal-muted); display: block; margin-bottom: 10px;">Are you a guest checking in?</span>
-            <a href="/" class="btn btn-outline btn-full" style="text-decoration:none; display:inline-block; box-sizing:border-box;">🔑 Go to Guest Suite Login</a>
+            <a href="/" target="_blank" rel="noopener" class="btn btn-outline btn-full" style="text-decoration:none; display:inline-block; box-sizing:border-box;">🔑 Go to Guest Suite Login ↗</a>
           </div>
         </div>
       </div>
@@ -132,7 +135,8 @@
             </div>
           </div>
           <div class="card-body">
-            <p id="detailStayInfo" style="font-size:14px; color:var(--charcoal-muted); margin-bottom: 20px;"></p>
+            <p id="detailStayInfo" style="font-size:14px; color:var(--charcoal-muted); margin-bottom: 10px;"></p>
+            <p id="detailAuditTrail" style="display:none; font-size:11px; color:var(--charcoal-muted); margin-bottom: 18px; letter-spacing:0.04em;"></p>
 
             <!-- Agent & Contact Info Callout -->
             <div id="detailAgentContactBox" style="display:none;background:var(--sand-light);border-left:3px solid var(--brand-ochre);padding:12px 18px;margin-bottom:24px;border-radius:var(--radius-sm);font-size:13px;">
@@ -191,12 +195,17 @@
             <input type="text" id="nb_nbid" placeholder="e.g. 116057573" required>
           </div>
           <div class="field-group">
-            <label class="field-label">Booking Type</label>
-            <select id="nb_type" onchange="window.KishindoApp.toggleNewBookingAgentFields()">
-              <option value="Agent">Agent / DMC / Tour Operator</option>
-              <option value="Direct">Direct Guest</option>
-            </select>
+            <label class="field-label">Customer / Client Number</label>
+            <input type="text" id="nb_customer_no" placeholder="e.g. C-48210 (from NightsBridge)">
           </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label">Booking Type</label>
+          <select id="nb_type" onchange="window.KishindoApp.toggleNewBookingAgentFields()">
+            <option value="Agent">Agent / DMC / Tour Operator</option>
+            <option value="Direct">Direct Guest</option>
+          </select>
         </div>
 
         <!-- Agent Details (shown if Agent booking) -->
@@ -390,6 +399,11 @@
       </div>
       <div class="modal-body">
         <input type="hidden" id="eb_nbid">
+
+        <div class="field-group">
+          <label class="field-label">Customer / Client Number</label>
+          <input type="text" id="eb_customer_no" placeholder="e.g. C-48210 (from NightsBridge)">
+        </div>
 
         <div class="field-row-2">
           <div class="field-group">
@@ -601,7 +615,7 @@
 
         <div class="field-group">
           <label class="field-label">CSV Data / Booking Summary Text</label>
-          <textarea id="nb_csv_textarea" placeholder="Booking Number,Guest Name,Arrival,Departure,Room,Pax,Status,Agent,Agent Email,Email..." style="min-height:120px; font-family:monospace; font-size:12px; width:100%; border:1px solid var(--border-light); border-radius:var(--radius-sm); padding:10px;"></textarea>
+          <textarea id="nb_csv_textarea" placeholder="Booking Number,Customer Number,Guest Name,Email,Arrival,Departure,Room,Adults,Children,Status,Agent,Agent Email..." style="min-height:120px; font-family:monospace; font-size:12px; width:100%; border:1px solid var(--border-light); border-radius:var(--radius-sm); padding:10px;"></textarea>
         </div>
 
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">

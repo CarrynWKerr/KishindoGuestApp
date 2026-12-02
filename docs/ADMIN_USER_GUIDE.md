@@ -97,18 +97,35 @@ The importer processes CSV reports exported directly from NightsBridge PMS.
 
 ### Intelligent Parser Rules & Safeguards
 - **Booking ID Priority:** Prioritizes actual `Booking Number` / `Booking ID` / `NBID` columns and ignores `Agent Ref`, `Property Ref`, or `Invoice No`.
+- **Customer / Client Number:** Recognizes `Customer Number`, `Client Number`, `Customer No`, `Client No`, `Customer ID`, `Client ID`, and `Guest Number` — captured alongside NBID, shown on booking cards & details, and exported in Excel/CSV.
 - **Accurate Date Detection:** Excludes monetary columns (`Deposit`, `Total Amount`, `Paid to Date`) so payment figures are never parsed as checkout dates.
 - **Children Included in Pax:** Sums `Adults + Children` automatically to capture the true total party size.
 - **Multi-Room Deduplication:**
   - Multi-room bookings with the same NBID across multiple rows (e.g. Row 1: Ussuri, Row 2: Tibo) merge into a single reservation with multiple suites.
   - Exact duplicate rows (same NBID and same room) are skipped safely.
 
+### Exact Importable NightsBridge CSV Columns
+- **Booking ID (NBID):** `Booking Number`, `Booking No`, `Booking ID`, `NB Booking ID`, `NightsBridge Booking ID`, `NBID`, `BBID`, `Reservation No`, `Ref`
+- **Customer / Client Number:** `Customer Number`, `Client Number`, `Customer No`, `Client No`, `Customer ID`, `Client ID`, `Guest Number`
+- **Lead Guest Name:** `Guest Name`, `Client Name`, `Customer Name`, `Lead Guest`, `Contact Name`, `Full Name`, `Guest`, `Name`
+- **Lead Guest Email:** `Guest Email`, `Client Email`, `Customer Email`, `Email`, `Mail`
+- **Check-In Date:** `Check-in Date`, `Check-in`, `Arrival Date`, `Arrival`, `Start Date`, `From Date`, `From`, `Arr`
+- **Check-Out Date:** `Check-out Date`, `Check-out`, `Departure Date`, `Departure`, `End Date`, `Depart Date`, `To Date`, `To`
+- **Room / Suite:** `Room Name`, `Unit Name`, `Suite Type`, `Room Type`, `Room`, `Unit`, `Accommodation`, `Suite`
+- **Adults & Children:** `Adults`, `Adult`, `Pax Adults` + `Children`, `Child`, `Kids`, `Infants`, `Pax Children` (or `Total Pax`, `Total Guests`, `Pax`)
+- **Status:** `Booking Status`, `Status`, `State`
+- **Agent Details:** `Agent Name`, `Agency Name`, `Agency`, `Agent`, `Source`, `Channel`, `Tour Operator`, `DMC`, `Agent Email`, `Agent Ref`
+
 ---
 
-## 6. Operational Reports & Data Exports
+## 6. Email-Based Audit Trail & Operational Exports
+- **Accountability & Audit Trail:** Every reservation creation (`createdBy`), NightsBridge import (`importedBy`), modification (`updatedBy`), and cancellation (`cancelledBy`) automatically stamps the operating user's login email address and timestamp, visible directly in each Booking Detail view and Excel exports.
+- **Forgot Password:** On the `/admin` sign-in screen, click **Forgot password?** to trigger a reset email or guided admin password recovery.
+- **Guest Login Portal in New Tab:** Clicking **Guest Login ↗** or **🔑 Go to Guest Suite Login ↗** opens in a separate browser tab so staff remain logged into Operations.
+
 Admins can generate three real-time export formats from the dashboard:
 1. **📊 Download Excel (`.xlsx`):** A comprehensive multi-sheet workbook including:
-   - *Master Guest Registry:* All bookings, dates, contacts, and statuses.
+   - *Master Guest Registry:* All bookings, NBIDs, Customer Numbers, dates, contacts, audit emails, and statuses.
    - *Dietary & Medical Summary:* Crucial kitchen/chef requirements per suite.
    - *Arrivals & Logistics:* Arrival times, flight numbers, and road transfer details.
 2. **⬇ Backup JSON:** Full machine-readable database backup containing all booking records and guest responses.

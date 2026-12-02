@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Kishindo Conservation Reserve — Lodge Anchor User Guide</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400&family=Montserrat:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 18mm 16mm 18mm 16mm;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Montserrat', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      font-size: 10.5pt;
+      line-height: 1.55;
+      color: #1F2421;
+      background: #FFFFFF;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* ── Typography ── */
+    h1, h2, h3, h4 {
+      font-family: 'Cormorant Garamond', Georgia, serif;
+      color: #141715;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      font-weight: 600;
+    }
+    h1 { font-size: 24pt; line-height: 1.15; margin-bottom: 4px; }
+    h2 { font-size: 15pt; margin-top: 18pt; margin-bottom: 8pt; border-bottom: 1.5pt solid #E6E1D8; padding-bottom: 3pt; color: #BC5E22; }
+    h3 { font-size: 12pt; margin-top: 12pt; margin-bottom: 5pt; color: #1F2421; }
+    p { margin-bottom: 7pt; }
+
+    /* ── Layout & Header ── */
+    .header-banner {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 2pt solid #6E7860;
+      padding-bottom: 14pt;
+      margin-bottom: 16pt;
+    }
+    .header-logo {
+      height: 52px;
+      object-fit: contain;
+    }
+    .header-meta {
+      text-align: right;
+      font-size: 8.5pt;
+      color: #6E6B65;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+    }
+    .header-meta strong {
+      color: #6E7860;
+      font-size: 10pt;
+      display: block;
+    }
+
+    /* ── Credential Callout Box ── */
+    .credential-card {
+      background: #FAF9F6;
+      border: 1.5pt solid #DFD9CE;
+      border-left: 4pt solid #6E7860;
+      padding: 10pt 14pt;
+      margin: 10pt 0 14pt;
+      border-radius: 4px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10pt;
+    }
+    .cred-item { font-size: 9.5pt; }
+    .cred-label { font-size: 7.5pt; text-transform: uppercase; letter-spacing: 0.14em; color: #6E6B65; display: block; font-weight: 600; }
+    .cred-val { font-size: 11pt; font-weight: 700; color: #141715; font-family: monospace; }
+
+    /* ── Badges & Alerts ── */
+    .badge {
+      display: inline-block;
+      padding: 2pt 6pt;
+      font-size: 7.5pt;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      border-radius: 3px;
+    }
+    .badge-anchor { background: rgba(110,120,96,0.15); color: #4F5843; border: 1pt solid #6E7860; }
+    .badge-status { padding: 2pt 6pt; font-size: 7pt; font-weight: 700; text-transform: uppercase; border-radius: 3px; }
+    .status-prov { background: rgba(110,107,101,0.15); color: #6E6B65; }
+    .status-conf { background: rgba(211,114,51,0.15); color: #BC5E22; }
+    .status-ready { background: rgba(110,120,96,0.18); color: #4F5843; }
+
+    .callout {
+      background: #F0ECE4;
+      border-left: 3pt solid #D37233;
+      padding: 8pt 12pt;
+      margin: 10pt 0;
+      font-size: 9.5pt;
+      border-radius: 2px;
+    }
+    .callout-title { font-weight: 700; color: #141715; margin-bottom: 2pt; font-size: 9pt; text-transform: uppercase; letter-spacing: 0.08em; }
+
+    /* ── Tables ── */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 9pt;
+      margin: 9pt 0 13pt;
+    }
+    th {
+      background: #E6E1D8;
+      color: #141715;
+      text-align: left;
+      padding: 6pt 8pt;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      font-size: 7.5pt;
+      border-top: 1pt solid #DFD9CE;
+      border-bottom: 1.5pt solid #DFD9CE;
+    }
+    td {
+      padding: 6pt 8pt;
+      border-bottom: 1pt solid #DFD9CE;
+      vertical-align: top;
+    }
+    tr:nth-child(even) td { background: #FAF9F6; }
+    .code-pill {
+      font-family: monospace;
+      font-size: 8.5pt;
+      background: #EBE6DF;
+      padding: 1pt 4pt;
+      border-radius: 3px;
+      color: #141715;
+      font-weight: 600;
+    }
+
+    /* ── Page Break Utilities ── */
+    .page-break { page-break-after: always; }
+    .avoid-break { page-break-inside: avoid; }
+
+    /* ── Footer ── */
+    .doc-footer {
+      border-top: 1pt solid #DFD9CE;
+      margin-top: 18pt;
+      padding-top: 8pt;
+      text-align: center;
+      font-size: 7pt;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: #6E6B65;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <!-- HEADER & COVER BANNER -->
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <div class="header-banner">
+    <div>
+      <img src="../kishindo-logo.png" alt="Kishindo Conservation Reserve" class="header-logo">
+      <h1 style="margin-top: 6pt;">Lodge Anchor User Guide</h1>
+      <p style="font-size: 10pt; color: #6E6B65; font-style: italic;">Front of House Operations, Guest Curation & Safari Logistics</p>
+    </div>
+    <div class="header-meta">
+      <strong>Kishindo Canyon Lodge</strong>
+      Operating System: AGY 2.0 Web Engine<br>
+      Live Portal: <span class="code-pill">/admin</span><br>
+      Access Level: <span class="badge badge-anchor">Anchor Role</span>
+    </div>
+  </div>
+
+  <!-- Primary Credentials Box -->
+  <div class="credential-card">
+    <div class="cred-item">
+      <span class="cred-label">Lodge Operations Portal</span>
+      <span class="cred-val">https://kishindo-guests.pages.dev/admin</span>
+    </div>
+    <div class="cred-item">
+      <span class="cred-label">Registered Staff Identity</span>
+      <span class="cred-val">Your Official Kishindo Staff Email</span>
+    </div>
+    <div class="cred-item">
+      <span class="cred-label">Access Level</span>
+      <span class="cred-val">Anchor Role (Full Ops & Hospitality)</span>
+    </div>
+  </div>
+
+  <!-- ── 1. OPERATIONAL FOCUS ── -->
+  <h2>1. Overview of the Anchor Role</h2>
+  <p>
+    The <strong>Anchor Role</strong> is the operational heartbeat of Kishindo Canyon Lodge. Positioned at front-of-house, Lodge Anchors, Safari Hosts, and Hospitality Managers ensure each high-profile wilderness stay is curated with precision prior to arrival.
+  </p>
+  <ul style="margin-left: 18pt; margin-bottom: 10pt; font-size: 9.5pt;">
+    <li style="margin-bottom: 3pt;"><strong>Arrival Management:</strong> Tracking prompt 14h00 arrival logistics, Bloemfontein flights, and private road transfers.</li>
+    <li style="margin-bottom: 3pt;"><strong>Guest Pre-Arrival Curation:</strong> Reviewing dietary requirements, allergens, medical alerts, and celebration milestones.</li>
+    <li style="margin-bottom: 3pt;"><strong>Inter-Departmental Briefings:</strong> Utilizing the 1-Click Summary tool to brief the Executive Chef, lead trackers, and guides.</li>
+    <li><strong>Guest Communication:</strong> Dispatching pre-arrival welcome invitations and suite PIN reminders via Outlook or email.</li>
+  </ul>
+
+  <!-- ── 2. NEW TAB GUEST LOGIN ── -->
+  <div class="callout avoid-break">
+    <div class="callout-title">Guest Login in a New Tab & Forgot Password</div>
+    Anchors frequently need to preview what guests see or verify a suite's 4-digit PIN. 
+    Clicking <strong>Guest Login ↗</strong> in the header, <strong>🔑 Go to Guest Suite Login ↗</strong> on the login card, or <strong>🔑 Guest Login Portal ↗</strong> in the dashboard automatically opens in a <strong>separate new browser tab</strong> so your operations session remains logged in.<br>
+    <span style="display:block; margin-top:4pt;">Need a password reset? Click <strong>Forgot password?</strong> on the sign-in screen at <span class="code-pill">/admin</span>.</span>
+  </div>
+
+  <!-- ── 3. RESERVATION LIFECYCLE ── -->
+  <h2>2. Reservation Status Stages</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 20%;">Stage Badge</th>
+        <th style="width: 30%;">Operational State</th>
+        <th style="width: 50%;">Anchor Action Required</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><span class="badge-status status-prov">Provisional</span></td>
+        <td>Quote or provisional hold.</td>
+        <td>Monitor reservation dates with Reservations Team.</td>
+      </tr>
+      <tr>
+        <td><span class="badge-status status-conf">Confirmed</span></td>
+        <td>Deposit received; stay locked in.</td>
+        <td>Select booking, open Email Dispatcher tab, and send <strong>Pre-Arrival Invitation</strong>.</td>
+      </tr>
+      <tr>
+        <td><span class="badge-status status-ready">Sanctuary Ready</span></td>
+        <td>Guest has completed pre-arrival form!</td>
+        <td>Review dietaries, bed setups, and generate <strong>1-Click Operations Summary</strong> for team.</td>
+      </tr>
+      <tr>
+        <td><span class="badge-status" style="background: rgba(168,66,50,0.15); color: #A84232;">Cancelled</span></td>
+        <td>Reservation cancelled.</td>
+        <td>Retained in registry for audit trail and rooming inventory history.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- ── 4. SUITE CONFIGURATIONS ── -->
+  <div class="avoid-break">
+    <h2>3. Sanctuary Suite Specifications</h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 25%;">Sanctuary Suite</th>
+          <th style="width: 15%;">Max Pax</th>
+          <th style="width: 30%;">Architectural Highlights</th>
+          <th style="width: 30%;">Bed Setup Options</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Suite 1: Tibo</strong></td>
+          <td>2 Guests</td>
+          <td>Wrap-around sun deck, outdoor daybed, and private canyon lounge.</td>
+          <td>King Bed or Two Twin Single Beds.</td>
+        </tr>
+        <tr>
+          <td><strong>Suite 2: Ussuri</strong></td>
+          <td>3 Guests</td>
+          <td>Perched over canyon rim, outdoor stone shower, interleading door to Zaria.</td>
+          <td>King Bed or Two Twin Single Beds.</td>
+        </tr>
+        <tr>
+          <td><strong>Suite 3: Zaria</strong></td>
+          <td>2 Guests</td>
+          <td>Most secluded suite, natural Karoo rockery overhang, starlit stone shower.</td>
+          <td>King Bed or Two Twin Single Beds.</td>
+        </tr>
+        <tr>
+          <td><strong>Suite 4: Guide's Room</strong></td>
+          <td>2 Guests</td>
+          <td>Dedicated sanctuary for private photographic tour guides.</td>
+          <td>King Bed or Two Twin Single Beds.</td>
+        </tr>
+      </tbody>
+    </table>
+    <p style="font-size: 8.5pt; color: #6E6B65; font-style: italic;">
+      *Note: Tour guides stay in Suite 4 as guests with their own 4-digit PIN. They do not access the lodge operations portal.
+    </p>
+  </div>
+
+  <div class="page-break"></div>
+
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <!-- PAGE 2: TEAM BRIEFING & GUEST COMMUNICATIONS -->
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <div class="header-banner" style="margin-bottom: 10pt; padding-bottom: 8pt;">
+    <div>
+      <span style="font-size: 8pt; letter-spacing: 0.14em; text-transform: uppercase; color: #6E7860; font-weight: 700;">Operational Workflows</span>
+      <h2 style="margin: 0; padding: 0; border: none; font-size: 16pt;">Guest Experience Curation & Briefings</h2>
+    </div>
+    <div class="header-meta">Lodge Operations v2.4</div>
+  </div>
+
+  <!-- ── 5. BRIEFING THE TEAM ── -->
+  <h2>4. 1-Click Operations Briefing Tool</h2>
+  <p>
+    Inside any booking detail view, the <strong>Operations Copy & Paste (Exact Format)</strong> tool extracts every completed detail into an instant, formatted briefing block ready for lodge staff distribution:
+  </p>
+  <div style="background: #FAF9F6; border: 1pt solid #DFD9CE; padding: 10pt; border-radius: 4px; font-family: monospace; font-size: 8pt; margin-bottom: 10pt;">
+    KISHINDO CANYON LODGE — OPERATIONS BRIEFING<br>
+    NBID: 116057573 · Ussuri (Suite 2) · 4 Nights (14 Dec 2026 – 18 Dec 2026)<br>
+    GUESTS: Emily Carter (British) & Guest 2<br>
+    BED CONFIGURATION: King Bed (Checked & Confirmed)<br>
+    DIETARY: Strict Nut Allergy (Guest 1) · Gluten-Free (Guest 2)<br>
+    SAFARI FOCUS: Tiger photography, Cheetah metapopulation tracking<br>
+    SPECIAL OCCASION: 10th Wedding Anniversary<br>
+    LOGISTICS: Airlink 4Z 703 arriving Bloemfontein 10h20 · Private Road Shuttle · ETA Lodge: 14h00
+  </div>
+  <p style="font-size: 9.5pt;">
+    Click <strong>📋 Copy Summary</strong> and paste directly into WhatsApp or email to brief:
+  </p>
+  <ul style="margin-left: 18pt; font-size: 9.5pt; margin-bottom: 12pt;">
+    <li><strong>Executive Chef:</strong> Prepares allergy-safe mise-en-place and anniversary celebratory dinners.</li>
+    <li><strong>Lead Tracker & Guides:</strong> Pre-configures photographic vehicle camera mounts and tracks focal species.</li>
+    <li><strong>Housekeeping:</strong> Prepares designated bed setup (King vs Twin) and anniversary turndown.</li>
+  </ul>
+
+  <!-- ── 6. EMAIL DISPATCHER ── -->
+  <h2>5. Guest Email Dispatcher</h2>
+  <p>
+    Anchors can dispatch branded pre-arrival correspondence directly from the booking detail screen:
+  </p>
+  <ol style="margin-left: 18pt; font-size: 9.5pt; margin-bottom: 12pt;">
+    <li style="margin-bottom: 3pt;">Select either the <strong>Pre-Arrival Invitation</strong> or <strong>PIN Reminder</strong> tab.</li>
+    <li style="margin-bottom: 3pt;">Review the live template: guest names, suite title, arrival date, and secret 4-digit PIN are injected automatically.</li>
+    <li>Click <strong>✉️ Send via Default Email App</strong> to launch your mail client, or click <strong>📋 Copy Email Body</strong> to paste into Outlook or webmail.</li>
+  </ol>
+
+  <!-- ── 7. PERMISSIONS & AUDIT ── -->
+  <h2>6. Role Boundaries & Email Audit Trail</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="width: 30%;">Operational Action</th>
+        <th style="width: 25%;">Anchor Role</th>
+        <th style="width: 45%;">Audit Trail Recorded</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>Editing Dates & Rooming</strong></td>
+        <td><span class="badge badge-anchor">Allowed</span></td>
+        <td>Stamps your email in <span class="code-pill">updatedBy</span> with timestamp.</td>
+      </tr>
+      <tr>
+        <td><strong>Importing NightsBridge</strong></td>
+        <td><span class="badge badge-anchor">Allowed</span></td>
+        <td>Records <span class="code-pill">importedBy: your-email@kishindo.com</span> on created bookings.</td>
+      </tr>
+      <tr>
+        <td><strong>Cancelling Reservations</strong></td>
+        <td><span class="badge badge-anchor">Allowed</span></td>
+        <td>Sets status to Cancelled and stamps <span class="code-pill">cancelledBy</span>.</td>
+      </tr>
+      <tr>
+        <td><strong>Permanent Deletion</strong></td>
+        <td><span class="badge" style="background:#FEE; color:#900;">Restricted</span></td>
+        <td>Permanent deletion is restricted to <span class="badge badge-admin">Admin Role</span> only.</td>
+      </tr>
+      <tr>
+        <td><strong>Team Governance</strong></td>
+        <td><span class="badge" style="background:#FEE; color:#900;">Restricted</span></td>
+        <td>Managing staff accounts & roles is restricted to Administrators.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="doc-footer">
+    Kishindo Conservation Reserve · African Wilderness Sanctuary · Free State Karoo<br>
+    ATTA · Cheetah Metapopulation Initiative · SATSA · Endangered Wildlife Trust
+  </div>
+
+</body>
+</html>

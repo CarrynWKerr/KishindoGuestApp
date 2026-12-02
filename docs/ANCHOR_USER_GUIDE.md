@@ -22,7 +22,7 @@ The **Anchor Role** is designed for Lodge Anchors, Front of House Managers, and 
    `[Your Name] · Anchor Role` (highlighted with a soft blue badge).
 
 > [!TIP]
-> Need to check what a guest sees or help a guest log in? Click **`🔑 Guest Login Portal ↗`** in the dashboard top bar.
+> Need to check what a guest sees or help a guest log in? Clicking **`Guest Login ↗`**, **`🔑 Go to Guest Suite Login ↗`**, or **`🔑 Guest Login Portal ↗`** opens the guest app in a **new browser tab** so your Anchor operations session stays open. Need a password reset? Use **`Forgot password?`** on the `/admin` sign-in card.
 
 ---
 
@@ -101,8 +101,8 @@ Kishindo Canyon Lodge features 4 distinct luxury sanctuary suites:
 
 ---
 
-## 8. Role Differences: Anchor vs. Admin
-As a Lodge Anchor, you have access to all day-to-day hospitality and reservation tools. However, for governance reasons:
+## 8. Role Differences & Email Audit Trail
+As a Lodge Anchor, you have access to all day-to-day hospitality and reservation tools. Every edit (`updatedBy`), NightsBridge import (`importedBy`), and cancellation (`cancelledBy`) is logged with your staff email address in the booking's **Audit Trail**:
 - **Cancelling Bookings (`🚫 Cancel Booking`):** Anchors can cancel reservations when notified of cancellations.
 - **Permanent Deletion (`🗑️ Delete Booking Permanently`):** Restricted to `Admin Role`. If a duplicate or test record must be completely expunged from the database, request an Admin to delete it.
 - **Team User Management (`👥 Manage Team`):** Restricted to `Admin Role`.

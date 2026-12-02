@@ -800,7 +800,7 @@
       return `
         <div class="booking-item-card" onclick="window.KishindoApp.openBookingDetail('${b.nbid}')">
           <div class="booking-item-top">
-            <div style="display:flex;align-items:center;">${stageBadge}<span style="font-size:11px;font-weight:600;letter-spacing:0.12em;color:var(--charcoal-muted);">NBID ${b.nbid} · ${b.bookingType === 'Agent' && b.agentName ? `${b.agentName} (Agent)` : b.bookingType}</span></div>
+            <div style="display:flex;align-items:center;flex-wrap:wrap;gap:4px;">${stageBadge}<span style="font-size:11px;font-weight:600;letter-spacing:0.12em;color:var(--charcoal-muted);">NBID ${b.nbid}${b.customerNumber ? ` · Client #${b.customerNumber}` : ''} · ${b.bookingType === 'Agent' && b.agentName ? `${b.agentName} (Agent)` : b.bookingType}</span></div>
             <span style="font-size:12px;color:var(--brand-ochre);font-weight:600;">Check-in: ${formatDate(b.checkIn)}</span>
           </div>
           <div class="booking-guest-title">${b.contactName}</div>
@@ -822,8 +822,23 @@
     const detailEl = document.getElementById('staffBookingDetail');
     detailEl.style.display = 'block';
 
-    document.getElementById('detailNbidTitle').textContent = `Booking NBID ${booking.nbid} — ${booking.contactName}`;
-    document.getElementById('detailStayInfo').textContent = `${formatDate(booking.checkIn)} to ${formatDate(booking.checkOut)} (${booking.nights} nights) · ${booking.guestCount} Guests · ${booking.bookingType}`;
+    document.getElementById('detailNbidTitle').textContent = `Booking NBID ${booking.nbid}${booking.customerNumber ? ` (Client #${booking.customerNumber})` : ''} — ${booking.contactName}`;
+    document.getElementById('detailStayInfo').textContent = `${formatDate(booking.checkIn)} to ${formatDate(booking.checkOut)} (${booking.nights} nights) · ${booking.guestCount} Guests · ${booking.bookingType}${booking.customerNumber ? ` · Client No: ${booking.customerNumber}` : ''}`;
+
+    const auditEl = document.getElementById('detailAuditTrail');
+    if (auditEl) {
+      const auditParts = [];
+      if (booking.importedBy) auditParts.push(`Imported by ${booking.importedBy}`);
+      else if (booking.createdBy) auditParts.push(`Created by ${booking.createdBy}`);
+      if (booking.updatedBy) auditParts.push(`Last updated by ${booking.updatedBy}${booking.updatedAt ? ` (${new Date(booking.updatedAt).toLocaleString('en-ZA')})` : ''}`);
+      if (booking.cancelledBy && booking.stage === 'Cancelled') auditParts.push(`Cancelled by ${booking.cancelledBy}`);
+      if (auditParts.length) {
+        auditEl.style.display = 'block';
+        auditEl.textContent = `Audit Trail: ${auditParts.join(' · ')}`;
+      } else {
+        auditEl.style.display = 'none';
+      }
+    }
 
     const agentBox = document.getElementById('detailAgentContactBox');
     if (agentBox) {
@@ -1090,6 +1105,7 @@ https://kishindowild.com/`;
     const rows = [
       [
         'NBID',
+        'Customer_Number',
         'Booking_Stage',
         'Booking_Type',
         'Lead_Contact_Name',
@@ -1136,6 +1152,7 @@ https://kishindowild.com/`;
             guestCountFound++;
             rows.push([
               b.nbid,
+              b.customerNumber || '',
               b.stage || 'Provisional',
               b.bookingType,
               b.contactName,
@@ -1175,6 +1192,7 @@ https://kishindowild.com/`;
         if (guestCountFound === 0) {
           rows.push([
             b.nbid,
+            b.customerNumber || '',
             b.stage || 'Provisional',
             b.bookingType,
             b.contactName,
@@ -1311,11 +1329,12 @@ https://kishindowild.com/`;
 
     // 1. Sheet: Reservations Overview
     const summaryRows = [
-      ["NBID", "Booking Stage", "Booking Type", "Lead Contact Name", "Contact Email", "Check-In Date", "Check-Out Date", "Nights", "Total Pax", "Suites Allocated", "Suite PINs", "Deposit Due", "Balance Due", "Notes"]
+      ["NBID", "Customer Number", "Booking Stage", "Booking Type", "Lead Contact Name", "Contact Email", "Check-In Date", "Check-Out Date", "Nights", "Total Pax", "Suites Allocated", "Suite PINs", "Deposit Due", "Balance Due", "Created / Imported By", "Last Updated By", "Notes"]
     ];
     bookings.forEach(b => {
       summaryRows.push([
         b.nbid,
+        b.customerNumber || "",
         b.stage || "Provisional",
         b.bookingType,
         b.contactName,
@@ -1328,6 +1347,8 @@ https://kishindowild.com/`;
         (b.suites || []).map(s => `${s.name}: ${s.pin}`).join(", "),
         b.depositDue || "",
         b.balanceDue || "",
+        b.importedBy || b.createdBy || "",
+        b.updatedBy || "",
         b.notes || ""
       ]);
     });
@@ -1441,6 +1462,8 @@ https://kishindowild.com/`;
     if (!booking) return;
 
     document.getElementById("eb_nbid").value = booking.nbid;
+    const custEl = document.getElementById("eb_customer_no");
+    if (custEl) custEl.value = booking.customerNumber || "";
     const aNameEl = document.getElementById("eb_agent_name");
     if (aNameEl) aNameEl.value = booking.agentName || "";
     const aEmailEl = document.getElementById("eb_agent_email");
@@ -1498,6 +1521,8 @@ https://kishindowild.com/`;
     if (!booking) return;
 
     booking.bookingType = document.getElementById("eb_type").value;
+    const custEl = document.getElementById("eb_customer_no");
+    if (custEl) booking.customerNumber = custEl.value.trim();
     const aNameEl = document.getElementById("eb_agent_name");
     booking.agentName = aNameEl ? aNameEl.value.trim() : (booking.agentName || "");
     const aEmailEl = document.getElementById("eb_agent_email");
@@ -1537,8 +1562,14 @@ https://kishindowild.com/`;
       return;
     }
 
+    const now = new Date().toISOString();
+    const actorEmail = window.KishindoApp.currentStaffEmail || "system";
+
     booking.suites = newSuites;
-    booking.updatedAt = new Date().toISOString();
+    booking.updatedAt = now;
+    booking.updatedBy = actorEmail;
+    booking.auditLog = Array.isArray(booking.auditLog) ? booking.auditLog : [];
+    booking.auditLog.push({ action: "Edited Reservation", by: actorEmail, at: now });
 
     await DataStore.saveBooking(booking);
     await loadStaffDashboard();
@@ -1567,14 +1598,24 @@ https://kishindowild.com/`;
     const booking = State.staffBookings.find(b => String(b.nbid) === String(nbid));
     if (!booking) return;
 
+    const now = new Date().toISOString();
+    const actorEmail = window.KishindoApp.currentStaffEmail || "system";
+    booking.auditLog = Array.isArray(booking.auditLog) ? booking.auditLog : [];
+
     if (booking.stage === "Cancelled") {
       booking.stage = "Provisional";
+      booking.restoredBy = actorEmail;
+      booking.auditLog.push({ action: "Restored Booking", by: actorEmail, at: now });
     } else {
       if (!confirm("Mark this reservation as Cancelled? All details and room numbers will be retained.")) return;
       booking.stage = "Cancelled";
+      booking.cancelledBy = actorEmail;
+      booking.cancelledAt = now;
+      booking.auditLog.push({ action: "Cancelled Booking", by: actorEmail, at: now });
     }
 
-    booking.updatedAt = new Date().toISOString();
+    booking.updatedAt = now;
+    booking.updatedBy = actorEmail;
     await DataStore.saveBooking(booking);
     await loadStaffDashboard();
     openBookingDetail(booking.nbid);
@@ -1585,14 +1626,24 @@ https://kishindowild.com/`;
     const booking = State.staffBookings.find(b => String(b.nbid) === String(State.selectedBookingNBID));
     if (!booking) return;
 
+    const now = new Date().toISOString();
+    const actorEmail = window.KishindoApp.currentStaffEmail || "system";
+    booking.auditLog = Array.isArray(booking.auditLog) ? booking.auditLog : [];
+
     if (booking.stage === "Cancelled") {
       booking.stage = "Provisional";
+      booking.restoredBy = actorEmail;
+      booking.auditLog.push({ action: "Restored Booking", by: actorEmail, at: now });
     } else {
       if (!confirm("Mark this reservation as Cancelled? All guest intake records and room allocations will be safely retained.")) return;
       booking.stage = "Cancelled";
+      booking.cancelledBy = actorEmail;
+      booking.cancelledAt = now;
+      booking.auditLog.push({ action: "Cancelled Booking", by: actorEmail, at: now });
     }
 
-    booking.updatedAt = new Date().toISOString();
+    booking.updatedAt = now;
+    booking.updatedBy = actorEmail;
     await DataStore.saveBooking(booking);
     await loadStaffDashboard();
     openBookingDetail(booking.nbid);
@@ -1675,14 +1726,22 @@ https://kishindowild.com/`;
       });
     }
 
-    // 2. Guest Name & Email
+    // 2. Customer / Client Number, Guest Name & Email
+    const customerNoIdx = findCol(
+      [
+        "customernumber", "customerno", "customerid", "customercode", "custno", "custid",
+        "clientnumber", "clientno", "clientid", "clientcode",
+        "guestnumber", "guestno", "guestid"
+      ],
+      /agent|agency|booking/i
+    );
     const nameIdx = findCol(
-      ["guestname", "clientname", "customername", "leadguest", "contactname", "guest", "client", "customer", "lead", "contact"],
-      /agent|agency|operator|channel|company/i
+      ["guestname", "clientname", "customername", "leadguest", "contactname", "fullname", "guest", "client", "customer", "lead", "contact"],
+      /agent|agency|operator|channel|company|number|no$|num|id$|code|email|mail|phone|tel|mobile/i
     );
     const emailIdx = findCol(
       ["guestemail", "clientemail", "customeremail", "email", "mail"],
-      /agent|agency|channel|company/i
+      /agent|agency|channel|company|number|id$/i
     );
 
     // 3. Arrival / Check-in Date (Must exclude payment amounts, deposit, total, time, fees)
@@ -1787,6 +1846,7 @@ https://kishindowild.com/`;
       }
       seenInBatch.add(batchKey);
 
+      const customerNumber = customerNoIdx !== -1 ? cols[customerNoIdx].trim() : "";
       const contactName = nameIdx !== -1 ? cols[nameIdx] : "Valued Guest";
       const contactEmail = emailIdx !== -1 ? cols[emailIdx] : "";
       const checkInRaw = checkinIdx !== -1 ? cols[checkinIdx] : "";
@@ -1829,6 +1889,8 @@ https://kishindowild.com/`;
         }
 
         // Same NBID, but a new room: add the suite with its own PIN to this reservation!
+        const actorEmail = window.KishindoApp.currentStaffEmail || "system";
+        const now = new Date().toISOString();
         const pin = String(Math.floor(1000 + Math.random() * 9000));
         existingBooking.suites.push({
           name: suiteName,
@@ -1836,8 +1898,14 @@ https://kishindowild.com/`;
           bedConfig: "King Bed",
           status: "Pending"
         });
+        if (customerNumber && !existingBooking.customerNumber) {
+          existingBooking.customerNumber = customerNumber;
+        }
         existingBooking.guestCount = (existingBooking.guestCount || 0) + pax;
-        existingBooking.updatedAt = new Date().toISOString();
+        existingBooking.updatedAt = now;
+        existingBooking.updatedBy = actorEmail;
+        existingBooking.auditLog = Array.isArray(existingBooking.auditLog) ? existingBooking.auditLog : [];
+        existingBooking.auditLog.push({ action: `Imported Additional Suite (${suiteName})`, by: actorEmail, at: now });
         await DataStore.saveBooking(existingBooking);
         importedRoomsCount++;
         continue;
@@ -1864,9 +1932,12 @@ https://kishindowild.com/`;
 
       const notesParts = [`Imported from NightsBridge (${agentRaw || "Direct"})`];
       if (agentRef) notesParts.push(`Agent Ref: ${agentRef}`);
+      const actorEmail = window.KishindoApp.currentStaffEmail || "system";
+      const now = new Date().toISOString();
 
       const record = {
         nbid,
+        customerNumber,
         bookingType,
         agentName: bookingType === "Agent" ? agentRaw : "",
         agentEmail: bookingType === "Agent" ? agentEmailRaw : "",
@@ -1882,8 +1953,12 @@ https://kishindowild.com/`;
         depositDue: new Date().toISOString().split("T")[0],
         balanceDue: checkIn,
         notes: notesParts.join(" · "),
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
+        createdBy: actorEmail,
+        importedBy: actorEmail,
+        updatedBy: actorEmail,
+        createdAt: now,
+        updatedAt: now,
+        auditLog: [{ action: "Imported from NightsBridge", by: actorEmail, at: now }]
       };
 
       existingBookings.push(record);
@@ -2119,7 +2194,14 @@ https://kishindowild.com/`;
         }
       }
 
-      await DataStore.saveStaffUser({ name, email, role, createdAt: new Date().toISOString() });
+      await DataStore.saveStaffUser({
+        name,
+        email,
+        role,
+        password,
+        createdBy: window.KishindoApp.currentStaffEmail || 'admin',
+        createdAt: new Date().toISOString()
+      });
       
       document.getElementById('team_user_name').value = '';
       document.getElementById('team_user_email').value = '';
@@ -2172,9 +2254,17 @@ https://kishindowild.com/`;
           const localUsers = await DataStore.getStaffUsers();
           const match = localUsers.find(u => u.email.toLowerCase() === email.toLowerCase());
           if (match) {
+            if (match.password && pw !== match.password) {
+              if (errEl) errEl.textContent = 'Incorrect password. Please try again or click Forgot password?.';
+              return;
+            }
             role = match.role || 'anchor';
             displayName = match.name || email;
           } else if (email.toLowerCase() === 'reservations@kishindowild.com' || email.toLowerCase().startsWith('admin@')) {
+            if (pw !== 'Kishindo@2026') {
+              if (errEl) errEl.textContent = 'Incorrect password. Please try again or click Forgot password?.';
+              return;
+            }
             role = 'admin';
             displayName = 'Reservations Team';
           } else {
@@ -2187,13 +2277,22 @@ https://kishindowild.com/`;
         const localUsers = await DataStore.getStaffUsers();
         const match = localUsers.find(u => u.email.toLowerCase() === email.toLowerCase());
         if (match) {
+          if (match.password && pw !== match.password) {
+            if (errEl) errEl.textContent = 'Incorrect password. Please try again or click Forgot password?.';
+            return;
+          }
           role = match.role || 'anchor';
           displayName = match.name || email;
         } else if (email.toLowerCase() === 'reservations@kishindowild.com' || email.toLowerCase().startsWith('admin@')) {
+          if (pw !== 'Kishindo@2026') {
+            if (errEl) errEl.textContent = 'Incorrect password. Please try again or click Forgot password?.';
+            return;
+          }
           role = 'admin';
           displayName = 'Reservations Team';
         } else {
-          role = 'anchor';
+          if (errEl) errEl.textContent = 'Account not recognized. Ask an Admin to add your email under Manage Team.';
+          return;
         }
       }
 
@@ -2220,8 +2319,28 @@ https://kishindowild.com/`;
       showScreen('staffDashboardScreen');
     },
 
+    async handleForgotPassword() {
+      const emailInput = document.getElementById('staffEmail');
+      const currentVal = emailInput ? emailInput.value.trim() : '';
+      const email = prompt("Enter your staff email address to receive a password reset link:", currentVal || "reservations@kishindowild.com");
+      if (!email) return;
+
+      if (DataStore.isFirebaseConfigured() && window.firebase && firebase.auth) {
+        try {
+          await firebase.auth().sendPasswordResetEmail(email.trim());
+          alert(`A password reset link has been dispatched to ${email.trim()}.\nPlease check your inbox and follow the instructions to set your new password.`);
+          return;
+        } catch (err) {
+          console.warn("[Kishindo] Firebase password reset note:", err.message);
+        }
+      }
+
+      alert(`Password Reset for ${email.trim()}:\n\nIf this is the primary administrator account (reservations@kishindowild.com), your default password is:\nKishindo@2026\n\nOnce signed in, you can update credentials under "👥 Manage Team" anytime.`);
+    },
+
     async submitNewBooking() {
       const nbid = document.getElementById('nb_nbid').value.trim();
+      const customerNumber = document.getElementById('nb_customer_no')?.value?.trim() || '';
       const type = document.getElementById('nb_type').value;
       const agentName = document.getElementById('nb_agent_name')?.value?.trim() || '';
       const agentEmail = document.getElementById('nb_agent_email')?.value?.trim() || '';
@@ -2268,8 +2387,12 @@ https://kishindowild.com/`;
       const balDate = new Date(ciDate);
       balDate.setDate(balDate.getDate() - 45);
 
+      const actorEmail = window.KishindoApp.currentStaffEmail || 'system';
+      const now = new Date().toISOString();
+
       const newBooking = {
         nbid,
+        customerNumber,
         bookingType: type,
         agentName,
         agentEmail,
@@ -2284,7 +2407,11 @@ https://kishindowild.com/`;
         extras,
         depositDue: depDate.toISOString().split('T')[0],
         balanceDue: balDate.toISOString().split('T')[0],
-        createdAt: new Date().toISOString()
+        createdBy: actorEmail,
+        updatedBy: actorEmail,
+        createdAt: now,
+        updatedAt: now,
+        auditLog: [{ action: 'Created Reservation', by: actorEmail, at: now }]
       };
 
       await DataStore.saveBooking(newBooking);
