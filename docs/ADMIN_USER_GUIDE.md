@@ -71,11 +71,11 @@ Click **Remove** next to the user row. You cannot remove your own active account
    - Each suite is automatically allocated a random 4-digit PIN (or you may specify a custom PIN).
 4. Click **Create Reservation**.
 
-### Editing an Existing Reservation
+### Editing an Existing Reservation (Admin & Anchor)
 1. From the dashboard list, click any reservation card to open the detail view.
 2. Click **✏️ Edit Booking**.
-3. Update dates, guest count, agent details, or suite allocations/bed configs.
-4. Click **Save Changes**.
+3. Update any field: **NBID**, **Customer / Client Number**, dates, guest count, agent details, suite allocations/bed configs, PINs, extras, deposit/balance due dates, or notes.
+4. Click **Save Changes**. (If NBID changes, all existing guest responses automatically migrate to the new NBID.)
 
 ### Cancelling vs. Permanent Deletion
 - **Cancelling (`🚫 Cancel Booking`):** Available to both Admins and Anchors. Changes the booking stage to `Cancelled`. The booking remains in the registry for audit and rooming history.

@@ -398,11 +398,17 @@
         <button class="btn btn-outline btn-sm" onclick="window.KishindoApp.closeEditBookingModal()">✕</button>
       </div>
       <div class="modal-body">
-        <input type="hidden" id="eb_nbid">
+        <input type="hidden" id="eb_original_nbid">
 
-        <div class="field-group">
-          <label class="field-label">Customer / Client Number</label>
-          <input type="text" id="eb_customer_no" placeholder="e.g. C-48210 (from NightsBridge)">
+        <div class="field-row-2">
+          <div class="field-group">
+            <label class="field-label">NBID Number (NightsBridge) <span class="req">*</span></label>
+            <input type="text" id="eb_nbid" placeholder="e.g. 116057573" required>
+          </div>
+          <div class="field-group">
+            <label class="field-label">Customer / Client Number</label>
+            <input type="text" id="eb_customer_no" placeholder="e.g. C-48210 (from NightsBridge)">
+          </div>
         </div>
 
         <div class="field-row-2">
@@ -578,6 +584,27 @@
               <input type="text" id="eb_pin_4" maxlength="4" style="text-align:center;font-weight:600;letter-spacing:0.1em;">
             </div>
           </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label">Extras / Levies</label>
+          <input type="text" id="eb_extras" placeholder="e.g. Conservation levies, Private Photographic Vehicle">
+        </div>
+
+        <div class="field-row-2">
+          <div class="field-group">
+            <label class="field-label">Deposit Due Date</label>
+            <input type="date" id="eb_deposit_due">
+          </div>
+          <div class="field-group">
+            <label class="field-label">Final Balance Due Date</label>
+            <input type="date" id="eb_balance_due">
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label">Reservation Notes</label>
+          <textarea id="eb_notes" rows="2" style="width:100%; border:1px solid var(--border-light); border-radius:var(--radius-sm); padding:8px; font-family:inherit; font-size:13px;" placeholder="Internal notes or agency references"></textarea>
         </div>
 
         <div style="display:flex; justify-content:space-between; align-items:center; margin-top:24px; padding-top:16px; border-top:1px solid var(--border-light); flex-wrap:wrap; gap:10px;">

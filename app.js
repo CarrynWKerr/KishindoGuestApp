@@ -182,6 +182,47 @@
       return booking;
     },
 
+    async renameBookingNbid(oldNbid, updatedBooking) {
+      const oldKey = String(oldNbid);
+      const newKey = String(updatedBooking.nbid);
+
+      // Migrate responses first so no guest intake data is lost
+      if (this.db) {
+        try {
+          await this.db.collection('bookings').doc(newKey).set(updatedBooking);
+          const snap = await this.db.collection('responses').where('nbid', '==', oldKey).get();
+          const batch = this.db.batch();
+          snap.forEach(doc => {
+            const data = { ...doc.data(), nbid: newKey };
+            const newDocId = `${newKey}_${data.suite}`;
+            batch.set(this.db.collection('responses').doc(newDocId), data);
+            if (doc.id !== newDocId) batch.delete(doc.ref);
+          });
+          await batch.commit();
+          if (oldKey !== newKey) {
+            await this.db.collection('bookings').doc(oldKey).delete();
+          }
+        } catch(e) { console.warn('Firestore NBID rename error, using fallback:', e); }
+      }
+
+      // Migrate localStorage bookings & responses
+      const all = JSON.parse(localStorage.getItem('kishindo_bookings') || '[]');
+      const filtered = all.filter(b => String(b.nbid) !== oldKey && String(b.nbid) !== newKey);
+      filtered.push(updatedBooking);
+      localStorage.setItem('kishindo_bookings', JSON.stringify(filtered));
+
+      const responses = JSON.parse(localStorage.getItem('kishindo_responses') || '{}');
+      Object.keys(responses).forEach(k => {
+        if (k.startsWith(oldKey + '_')) {
+          const suitePart = k.slice(oldKey.length + 1);
+          responses[`${newKey}_${suitePart}`] = { ...responses[k], nbid: newKey };
+          delete responses[k];
+        }
+      });
+      localStorage.setItem('kishindo_responses', JSON.stringify(responses));
+      return updatedBooking;
+    },
+
     async getResponse(nbid, suite) {
       const key = `${nbid}_${suite}`;
       if (this.db) {
@@ -1461,6 +1502,8 @@ https://kishindowild.com/`;
     const booking = State.staffBookings.find(b => String(b.nbid) === String(State.selectedBookingNBID));
     if (!booking) return;
 
+    const origNbidEl = document.getElementById("eb_original_nbid");
+    if (origNbidEl) origNbidEl.value = booking.nbid;
     document.getElementById("eb_nbid").value = booking.nbid;
     const custEl = document.getElementById("eb_customer_no");
     if (custEl) custEl.value = booking.customerNumber || "";
@@ -1476,6 +1519,14 @@ https://kishindowild.com/`;
     document.getElementById("eb_type").value = booking.bookingType || "Agent";
     document.getElementById("eb_stage").value = booking.stage || "Provisional";
     document.getElementById("eb_guests").value = booking.guestCount || 2;
+    const extrasEl = document.getElementById("eb_extras");
+    if (extrasEl) extrasEl.value = booking.extras || "";
+    const depEl = document.getElementById("eb_deposit_due");
+    if (depEl) depEl.value = booking.depositDue || "";
+    const balEl = document.getElementById("eb_balance_due");
+    if (balEl) balEl.value = booking.balanceDue || "";
+    const notesEl = document.getElementById("eb_notes");
+    if (notesEl) notesEl.value = booking.notes || "";
 
     toggleEditBookingAgentFields();
 
@@ -1516,10 +1567,27 @@ https://kishindowild.com/`;
   }
 
   async function submitEditBooking() {
-    const nbid = document.getElementById("eb_nbid").value;
-    const booking = State.staffBookings.find(b => String(b.nbid) === String(nbid));
+    const origNbidEl = document.getElementById("eb_original_nbid");
+    const newNbid = document.getElementById("eb_nbid").value.trim();
+    const originalNbid = origNbidEl && origNbidEl.value ? origNbidEl.value : newNbid;
+    if (!newNbid) {
+      alert("NBID Number is required.");
+      return;
+    }
+
+    const booking = State.staffBookings.find(b => String(b.nbid) === String(originalNbid));
     if (!booking) return;
 
+    const isNbidChanged = String(newNbid) !== String(originalNbid);
+    if (isNbidChanged) {
+      const collision = State.staffBookings.find(b => String(b.nbid) === String(newNbid));
+      if (collision) {
+        alert(`Another reservation with NBID ${newNbid} (${collision.contactName}) already exists. Please use a unique NBID.`);
+        return;
+      }
+    }
+
+    booking.nbid = newNbid;
     booking.bookingType = document.getElementById("eb_type").value;
     const custEl = document.getElementById("eb_customer_no");
     if (custEl) booking.customerNumber = custEl.value.trim();
@@ -1534,6 +1602,14 @@ https://kishindowild.com/`;
     booking.checkOut = document.getElementById("eb_checkout").value;
     booking.stage = document.getElementById("eb_stage").value;
     booking.guestCount = parseInt(document.getElementById("eb_guests").value, 10) || 2;
+    const extrasEl = document.getElementById("eb_extras");
+    if (extrasEl) booking.extras = extrasEl.value.trim();
+    const depEl = document.getElementById("eb_deposit_due");
+    if (depEl) booking.depositDue = depEl.value;
+    const balEl = document.getElementById("eb_balance_due");
+    if (balEl) booking.balanceDue = balEl.value;
+    const notesEl = document.getElementById("eb_notes");
+    if (notesEl) booking.notes = notesEl.value.trim();
 
     const ciDate = new Date(booking.checkIn);
     const coDate = new Date(booking.checkOut);
@@ -1569,13 +1645,23 @@ https://kishindowild.com/`;
     booking.updatedAt = now;
     booking.updatedBy = actorEmail;
     booking.auditLog = Array.isArray(booking.auditLog) ? booking.auditLog : [];
-    booking.auditLog.push({ action: "Edited Reservation", by: actorEmail, at: now });
+    booking.auditLog.push({
+      action: isNbidChanged ? `Edited Reservation (NBID ${originalNbid} → ${newNbid})` : "Edited Reservation",
+      by: actorEmail,
+      at: now
+    });
 
-    await DataStore.saveBooking(booking);
+    if (isNbidChanged) {
+      await DataStore.renameBookingNbid(originalNbid, booking);
+      State.selectedBookingNBID = newNbid;
+    } else {
+      await DataStore.saveBooking(booking);
+    }
+
     await loadStaffDashboard();
     openBookingDetail(booking.nbid);
     closeEditBookingModal();
-    alert(`Reservation NBID ${nbid} successfully updated.`);
+    alert(`Reservation NBID ${booking.nbid} successfully updated.`);
   }
 
   async function deleteBookingAction() {
@@ -1594,7 +1680,8 @@ https://kishindowild.com/`;
   }
 
   async function toggleCancelBooking() {
-    const nbid = document.getElementById("eb_nbid").value;
+    const origEl = document.getElementById("eb_original_nbid");
+    const nbid = (origEl && origEl.value) ? origEl.value : document.getElementById("eb_nbid").value;
     const booking = State.staffBookings.find(b => String(b.nbid) === String(nbid));
     if (!booking) return;
 
