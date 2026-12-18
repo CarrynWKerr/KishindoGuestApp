@@ -1737,7 +1737,7 @@ https://kishindowild.com/`;
       let score = 0;
       if (norm.some(h => /^(bookingnumber|bookingno|bookingid|nbbookingid|nightsbridgebookingid|nbid|bbid|reservationnumber|reservationno|resno|resnumber|bookingref|booking)$/.test(h) || (/booking(no|number|id|ref)/.test(h) && !/agent|date|status/.test(h)))) score += 3;
       if (norm.some(h => /arrival|checkin|startdate|arrivedate/.test(h) && !/amount|total|deposit/.test(h))) score += 2;
-      if (norm.some(h => /departure|checkout|enddate|departdate/.test(h) && !/amount|total|deposit/.test(h))) score += 2;
+      if (norm.some(h => /departure|checkout|enddate|departdate|depdate|deptdate|lastnight|outdate|leavingdate/.test(h) && !/amount|total|deposit/.test(h))) score += 2;
       if (norm.some(h => /^(room|unit|suite|accommodation|roomname|unitname|roomtype|suitetype)$/.test(h) || /(roomname|unitname|suitetype|roomtype)/.test(h))) score += 2;
       if (norm.some(h => /(guestname|clientname|customername|leadguest|surname|lastname|firstname|bookedby)/.test(h) || /^(guest|client|customer|name)$/.test(h))) score += 2;
       if (norm.some(h => /(adults|children|pax|status|agent|customerno|clientno|customernumber|clientnumber)/.test(h))) score += 1;
@@ -1763,24 +1763,24 @@ https://kishindowild.com/`;
       return -1;
     };
 
-    // 1. Booking Number / NBID (Strictly ignores Agent Ref, Invoice Ref, Property Ref, Dates)
+    // 1. Booking Number / NBID (Prefer explicit NBID / BBID / Booking Number; strictly ignores Line ID, Agent Ref, Invoice Ref, Dates)
     let nbidIdx = findCol(
       [
-        "bookingnumber", "bookingno", "bookingid", "nbbookingid", "nightsbridgebookingid",
-        "nbid", "bbid", "reservationnumber", "reservationno", "resno", "resnumber",
-        "bookingref", "nightsbridgeref", "nightsbridgereference", "confirmationno"
+        "nbid", "bbid", "nightsbridgebookingid", "nbbookingid", "nightsbridgeref", "nightsbridgereference",
+        "bookingnumber", "bookingno", "bookingid", "reservationnumber", "reservationno", "resno", "resnumber",
+        "bookingref", "confirmationno"
       ],
-      /agent|client|customer|guest|property|invoice|voucher|channel|date|time|status|type|stage|source|amount|total|deposit|balance|fee/i
+      /line|item|row|internal|agent|client|customer|guest|property|invoice|voucher|channel|date|time|status|type|stage|source|amount|total|deposit|balance|fee|room|unit/i
     );
     if (nbidIdx === -1) {
       nbidIdx = headers.findIndex(h => {
-        if (/agent|client|customer|guest|property|invoice|voucher|channel|date|time|status|type|stage|source|amount|total|deposit|balance|fee/i.test(h)) return false;
+        if (/line|item|row|internal|agent|client|customer|guest|property|invoice|voucher|channel|date|time|status|type|stage|source|amount|total|deposit|balance|fee|room|unit/i.test(h)) return false;
         return /^(booking|reference|ref|foliono|folio|res)$/.test(h);
       });
     }
 
     // 2. Customer / Client Number
-    const customerNoIdx = findCol(
+    let customerNoIdx = findCol(
       [
         "customernumber", "customerno", "customerid", "customercode", "custno", "custid",
         "clientnumber", "clientno", "clientid", "clientcode",
@@ -1791,27 +1791,27 @@ https://kishindowild.com/`;
 
     // 3. Guest Name (Handles Full Name columns AND split Title + First Name + Surname columns)
     const titleIdx = headers.findIndex(h => /^(title|salutation)$/.test(h));
-    const firstNameIdx = findCol(
+    let firstNameIdx = findCol(
       ["guestfirstname", "clientfirstname", "customerfirstname", "firstname", "forename", "givenname"],
       /agent|agency|surname|lastname/i
     );
-    const surnameIdx = findCol(
+    let surnameIdx = findCol(
       ["guestsurname", "clientsurname", "customersurname", "guestlastname", "clientlastname", "surname", "lastname", "familyname"],
       /agent|agency/i
     );
-    const nameIdx = findCol(
+    let nameIdx = findCol(
       ["guestname", "clientname", "customername", "leadguest", "contactname", "fullname", "bookedby", "primaryguest", "guest", "client", "customer", "lead", "contact", "name"],
       /agent|agency|operator|channel|company|number|no$|num|id$|code|email|mail|phone|tel|mobile|count|pax|qty|type|status|date|notes/i
     );
 
-    const emailIdx = findCol(
+    let emailIdx = findCol(
       ["guestemail", "clientemail", "customeremail", "emailaddress", "email", "mail"],
       /agent|agency|channel|company|number|id$/i
     );
 
     // 4. Arrival / Check-in & Departure / Check-out
     let checkinIdx = findCol(
-      ["checkindate", "checkin", "arrivaldate", "arrival", "startdate", "arrivedate", "fromdate"],
+      ["checkindate", "checkin", "arrivaldate", "arrival", "arrivedate", "startdate", "fromdate"],
       /deposit|total|amount|paid|cost|price|balance|rate|time|fee|levy/i
     );
     if (checkinIdx === -1) {
@@ -1819,43 +1819,86 @@ https://kishindowild.com/`;
     }
 
     let checkoutIdx = findCol(
-      ["checkoutdate", "checkout", "departuredate", "departure", "enddate", "departdate", "todate"],
-      /deposit|total|amount|paid|cost|price|balance|rate|time|fee|levy/i
+      [
+        "checkoutdate", "checkout", "departuredate", "departure",
+        "depdate", "deptdate", "departdate", "enddate", "todate",
+        "lastnight", "leavingdate", "outdate", "dateout", "stayend",
+        "checkoutdt", "departuredt", "depdt"
+      ],
+      /deposit|total|amount|paid|cost|price|balance|rate|time|fee|levy|discount/i
     );
     if (checkoutIdx === -1) {
-      checkoutIdx = headers.findIndex(h => !/deposit|total|amount|paid|cost|price|balance|rate|time|fee|levy/i.test(h) && (/^depart/.test(h) || /^to$/.test(h) || /^checkout$/.test(h)));
+      checkoutIdx = headers.findIndex(h =>
+        !/deposit|total|amount|paid|cost|price|balance|rate|time|fee|levy|discount/i.test(h) &&
+        (/^(depart|dep|dept|to|out|end|checkout|leaving)$/.test(h) || /^dep(art|t)?/.test(h))
+      );
     }
 
-    // 5. Room / Accommodation
-    const roomIdx = findCol(
-      ["roomname", "unitname", "suitetype", "roomtype", "room", "unit", "accommodation", "suite"],
+    const firstDataRow = matrix.slice(bestRowIdx + 1).find(r => Array.isArray(r) && r.some(c => String(c || "").trim() !== "")) || [];
+    if (checkinIdx !== -1 && checkoutIdx === -1) {
+      // Fallback: check the column immediately right of Arrival if it holds an Excel serial or date value and isn't created/booking date
+      const adjIdx = checkinIdx + 1;
+      const adjHeader = headers[adjIdx] || "";
+      const adjVal = firstDataRow[adjIdx];
+      const looksLikeDate = (typeof adjVal === "number" && adjVal > 36526 && adjVal < 65000) || /^\d{4}[-/]\d{2}[-/]\d{2}/.test(String(adjVal || "").trim()) || /^\d{2}[-/]\d{2}[-/]\d{4}/.test(String(adjVal || "").trim());
+      if (looksLikeDate && !/created|bookingdate|timestamp|updated|paid/i.test(adjHeader)) {
+        checkoutIdx = adjIdx;
+      }
+    }
+
+    // 5. Room / Accommodation (Prefer specific Room/Unit name e.g. "Ussuri Suite (Room 2)" before generic Room Type package descriptions)
+    let roomIdx = findCol(
+      ["roomname", "unitname", "room", "unit", "suite", "accommodation", "suitetype", "roomtype"],
       /rate|price|amount|total|count|qty|notes|nights/i
     );
 
     // 6. Guest Count / Pax (Includes Adults + Children!)
     const totalPaxIdx = findCol(["totalpax", "totalguests", "totalpersons", "allpax"]);
-    const adultsIdx = findCol(["adults", "adult", "paxadults"], /total|rate|price/i);
-    const childrenIdx = findCol(["children", "child", "kids", "infants", "paxchildren"], /total|rate|price/i);
+    let adultsIdx = findCol(["adults", "adult", "paxadults"], /total|rate|price/i);
+    let childrenIdx = findCol(["children", "child", "kids", "infants", "paxchildren"], /total|rate|price/i);
     const genericPaxIdx = findCol(["pax", "guests", "persons", "occupancy", "qty"], /rate|price|amount/i);
 
     // 7. Status & Agency
-    const statusIdx = findCol(["bookingstatus", "status", "state"]);
-    const agentIdx = findCol(["agentname", "agencyname", "agency", "agent", "source", "channel", "touroperator", "dmc", "company"], /email|mail|ref|no$|number|id$/i);
-    const agentEmailIdx = findCol(["agentemail", "agencyemail", "channelmail", "companyemail", "agentmail"]);
+    let statusIdx = findCol(["bookingstatus", "status", "state"]);
+    let agentIdx = findCol(["agentname", "agencyname", "agency", "agent", "source", "channel", "touroperator", "dmc", "company"], /email|mail|ref|no$|number|id$/i);
+    let agentEmailIdx = findCol(["agentemail", "agencyemail", "channelmail", "companyemail", "agentmail"]);
     const agentRefIdx = findCol(["agentref", "agentreference", "channelref", "agencyref"]);
 
-    const extractGuestName = (cols) => {
+    // Restore saved user column mapping overrides for this exact spreadsheet header layout if available
+    const headerSignature = headers.join("|");
+    try {
+      const savedAll = JSON.parse(localStorage.getItem("kishindo_nb_col_map") || "{}");
+      const saved = savedAll[headerSignature];
+      if (saved) {
+        if (typeof saved.nbidIdx === "number") nbidIdx = saved.nbidIdx;
+        if (typeof saved.customerNoIdx === "number") customerNoIdx = saved.customerNoIdx;
+        if (typeof saved.nameIdx === "number") { nameIdx = saved.nameIdx; firstNameIdx = -1; surnameIdx = -1; }
+        if (typeof saved.emailIdx === "number") emailIdx = saved.emailIdx;
+        if (typeof saved.checkinIdx === "number") checkinIdx = saved.checkinIdx;
+        if (typeof saved.checkoutIdx === "number") checkoutIdx = saved.checkoutIdx;
+        if (typeof saved.roomIdx === "number") roomIdx = saved.roomIdx;
+        if (typeof saved.adultsIdx === "number") adultsIdx = saved.adultsIdx;
+        if (typeof saved.childrenIdx === "number") childrenIdx = saved.childrenIdx;
+        if (typeof saved.statusIdx === "number") statusIdx = saved.statusIdx;
+        if (typeof saved.agentIdx === "number") agentIdx = saved.agentIdx;
+      }
+    } catch(e) {}
+
+    const extractGuestName = (cols, stateRef) => {
+      const curNameIdx = stateRef ? stateRef.nameIdx : nameIdx;
+      const curFirstIdx = stateRef ? stateRef.firstNameIdx : firstNameIdx;
+      const curSurIdx = stateRef ? stateRef.surnameIdx : surnameIdx;
       const clean = (idx) => (idx !== -1 && cols[idx] != null) ? String(cols[idx]).trim() : "";
       const title = clean(titleIdx);
-      const first = clean(firstNameIdx);
-      const surname = clean(surnameIdx);
-      const combined = clean(nameIdx);
+      const first = clean(curFirstIdx);
+      const surname = clean(curSurIdx);
+      const combined = clean(curNameIdx);
 
-      if (surname) {
-        if (combined && nameIdx !== firstNameIdx && nameIdx !== surnameIdx && combined.toLowerCase().includes(surname.toLowerCase())) {
+      if (surname && curNameIdx !== curSurIdx) {
+        if (combined && curNameIdx !== curFirstIdx && combined.toLowerCase().includes(surname.toLowerCase())) {
           return (title && !combined.toLowerCase().startsWith(title.toLowerCase())) ? `${title} ${combined}` : combined;
         }
-        const firstPart = first || (nameIdx !== surnameIdx ? combined : "");
+        const firstPart = first || combined;
         return [title, firstPart, surname].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
       }
       if (combined) return [title, combined].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
@@ -1867,6 +1910,7 @@ https://kishindowild.com/`;
 
     return {
       headerRowIdx: bestRowIdx,
+      headerSignature,
       rawHeaders,
       dataRows,
       nbidIdx,
@@ -1938,6 +1982,7 @@ https://kishindowild.com/`;
   }
 
   function renderNightsBridgeMappingPreview(parsed) {
+    State.pendingParsedColumns = parsed || null;
     const previewEl = document.getElementById("nb_import_preview");
     if (!previewEl) return;
     if (!parsed) {
@@ -1948,23 +1993,64 @@ https://kishindowild.com/`;
     }
 
     const sampleRow = parsed.dataRows[0] || [];
-    const colLabel = (idx) => idx !== -1 ? `<strong>${parsed.rawHeaders[idx]}</strong> (e.g. <code>${sampleRow[idx] ?? '—'}</code>)` : `<span style="color:var(--error-rust);">Not found</span>`;
-    const guestColDesc = parsed.surnameIdx !== -1
-      ? `<strong>${[parsed.firstNameIdx !== -1 ? parsed.rawHeaders[parsed.firstNameIdx] : null, parsed.rawHeaders[parsed.surnameIdx]].filter(Boolean).join(" + ")}</strong> (e.g. <code>${parsed.extractGuestName(sampleRow) || '—'}</code>)`
-      : (parsed.nameIdx !== -1 ? `<strong>${parsed.rawHeaders[parsed.nameIdx]}</strong> (e.g. <code>${parsed.extractGuestName(sampleRow) || '—'}</code>)` : `<span style="color:var(--error-rust);">Not found</span>`);
+    const formatSample = (idx, isDate = false) => {
+      if (idx === -1 || sampleRow[idx] == null || sampleRow[idx] === "") return "—";
+      const raw = sampleRow[idx];
+      if (isDate) return formatImportDate(raw);
+      return String(raw).trim().slice(0, 28);
+    };
+
+    const makeSelect = (fieldKey, currentIdx, isDate = false) => {
+      const options = [`<option value="-1"${currentIdx === -1 ? " selected" : ""}>— Not Mapped —</option>`];
+      parsed.rawHeaders.forEach((hdr, i) => {
+        const label = hdr || `Column ${i + 1}`;
+        const sample = formatSample(i, isDate);
+        options.push(`<option value="${i}"${currentIdx === i ? " selected" : ""}>Col ${i + 1}: ${label} (${sample})</option>`);
+      });
+      return `<select onchange="window.KishindoApp.updateImportColMapping('${fieldKey}', this.value)" style="font-size:11px; padding:3px 6px; border:1px solid var(--border-light); border-radius:3px; background:#fff; max-width:250px;">${options.join("")}</select>`;
+    };
 
     previewEl.style.display = "block";
-    previewEl.style.borderLeftColor = (parsed.nbidIdx !== -1 && (parsed.nameIdx !== -1 || parsed.surnameIdx !== -1)) ? "var(--olive-sage)" : "var(--brand-ochre)";
+    previewEl.style.borderLeftColor = (parsed.nbidIdx !== -1 && parsed.checkinIdx !== -1 && parsed.checkoutIdx !== -1) ? "var(--olive-sage)" : "var(--brand-ochre)";
     previewEl.innerHTML = `
-      <div style="font-weight:700; text-transform:uppercase; letter-spacing:0.1em; font-size:10px; color:var(--charcoal-dark); margin-bottom:6px;">
-        Detected Spreadsheet Columns · Header Row ${parsed.headerRowIdx + 1} · ${parsed.dataRows.length} Row(s) Ready
+      <div style="font-weight:700; text-transform:uppercase; letter-spacing:0.1em; font-size:10px; color:var(--charcoal-dark); margin-bottom:8px;">
+        Column Mapping Preview · Header Row ${parsed.headerRowIdx + 1} · ${parsed.dataRows.length} Row(s) Ready
       </div>
-      <div>• <strong>Booking ID (NBID):</strong> ${colLabel(parsed.nbidIdx)}</div>
-      <div>• <strong>Customer / Client No:</strong> ${colLabel(parsed.customerNoIdx)}</div>
-      <div>• <strong>Guest Name:</strong> ${guestColDesc}</div>
-      <div>• <strong>Dates:</strong> Check-In → ${colLabel(parsed.checkinIdx)} · Check-Out → ${colLabel(parsed.checkoutIdx)}</div>
-      <div>• <strong>Suite & Pax:</strong> Room → ${colLabel(parsed.roomIdx)} · Adults ${parsed.adultsIdx !== -1 ? `(${parsed.rawHeaders[parsed.adultsIdx]})` : ''} ${parsed.childrenIdx !== -1 ? `+ Children (${parsed.rawHeaders[parsed.childrenIdx]})` : ''}</div>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:6px 12px; font-size:11px;">
+        <div><strong>NBID (Booking ID):</strong><br>${makeSelect("nbidIdx", parsed.nbidIdx)}</div>
+        <div><strong>Guest Name:</strong><br>${makeSelect("nameIdx", parsed.nameIdx !== -1 ? parsed.nameIdx : parsed.surnameIdx)}</div>
+        <div><strong>Customer / Client No:</strong><br>${makeSelect("customerNoIdx", parsed.customerNoIdx)}</div>
+        <div><strong>Check-In Date:</strong><br>${makeSelect("checkinIdx", parsed.checkinIdx, true)}</div>
+        <div><strong>Check-Out Date:</strong><br>${makeSelect("checkoutIdx", parsed.checkoutIdx, true)}</div>
+        <div><strong>Room / Suite:</strong><br>${makeSelect("roomIdx", parsed.roomIdx)}</div>
+        <div><strong>Adults:</strong><br>${makeSelect("adultsIdx", parsed.adultsIdx)}</div>
+        <div><strong>Children:</strong><br>${makeSelect("childrenIdx", parsed.childrenIdx)}</div>
+        <div><strong>Booking Status:</strong><br>${makeSelect("statusIdx", parsed.statusIdx)}</div>
+        <div><strong>Agent / Source:</strong><br>${makeSelect("agentIdx", parsed.agentIdx)}</div>
+        <div><strong>Guest Email:</strong><br>${makeSelect("emailIdx", parsed.emailIdx)}</div>
+      </div>
     `;
+  }
+
+  function updateImportColMapping(fieldKey, rawVal) {
+    const parsed = State.pendingParsedColumns;
+    if (!parsed) return;
+    const idx = parseInt(rawVal, 10);
+    parsed[fieldKey] = isNaN(idx) ? -1 : idx;
+    if (fieldKey === "nameIdx") {
+      parsed.firstNameIdx = -1;
+      parsed.surnameIdx = -1;
+    }
+
+    // Persist preference for this exact spreadsheet header layout
+    try {
+      const savedAll = JSON.parse(localStorage.getItem("kishindo_nb_col_map") || "{}");
+      savedAll[parsed.headerSignature] = savedAll[parsed.headerSignature] || {};
+      savedAll[parsed.headerSignature][fieldKey] = parsed[fieldKey];
+      localStorage.setItem("kishindo_nb_col_map", JSON.stringify(savedAll));
+    } catch(e) {}
+
+    renderNightsBridgeMappingPreview(parsed);
   }
 
   function openNightsBridgeModal() {
@@ -2047,17 +2133,19 @@ https://kishindowild.com/`;
   }
 
   async function processNightsBridgeImport() {
-    let matrix = State.pendingImportMatrix;
-    if (!matrix || !matrix.length) {
-      const text = document.getElementById("nb_csv_textarea").value.trim();
-      if (!text) {
-        alert("Please upload your NightsBridge .xlsx / .csv file or paste booking data.");
-        return;
+    let parsed = State.pendingParsedColumns;
+    if (!parsed) {
+      let matrix = State.pendingImportMatrix;
+      if (!matrix || !matrix.length) {
+        const text = document.getElementById("nb_csv_textarea").value.trim();
+        if (!text) {
+          alert("Please upload your NightsBridge .xlsx / .csv file or paste booking data.");
+          return;
+        }
+        matrix = parseDelimitedTextToMatrix(text);
       }
-      matrix = parseDelimitedTextToMatrix(text);
+      parsed = detectNightsBridgeColumns(matrix);
     }
-
-    const parsed = detectNightsBridgeColumns(matrix);
     if (!parsed) {
       alert("Could not find valid NightsBridge column headers (Booking Number, Guest Name/Surname, Arrival, Departure, Room). Please verify your file and try again.");
       return;
@@ -2123,7 +2211,7 @@ https://kishindowild.com/`;
       seenInBatch.add(batchKey);
 
       const customerNumber = customerNoIdx !== -1 ? String(cols[customerNoIdx] ?? "").trim() : "";
-      const extractedName = extractGuestName(cols);
+      const extractedName = extractGuestName(cols, parsed);
       const agentRaw = agentIdx !== -1 ? String(cols[agentIdx] ?? "").trim() : "";
       const contactName = extractedName || (agentRaw ? `${agentRaw} Guest` : "Guest Name Pending");
       const contactEmail = emailIdx !== -1 ? String(cols[emailIdx] ?? "").trim() : "";
@@ -2268,6 +2356,7 @@ https://kishindowild.com/`;
     closeNightsBridgeModal,
     handleNightsBridgeFileInput,
     handleNightsBridgeTextInput,
+    updateImportColMapping,
     processNightsBridgeImport,
     async clearDatabaseAction() {
       const role = typeof DataStore.getUserRole === 'function' ? await DataStore.getUserRole() : window.KishindoApp.currentStaffRole;
