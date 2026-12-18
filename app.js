@@ -65,94 +65,12 @@
     },
 
     initLocalDemoData() {
-      // In live production mode or once initialized, never re-seed demo data over cleared data!
-      if (localStorage.getItem('kishindo_initialized')) {
-        return;
+      // Live production mode: initialize clean empty storage and never seed sample test bookings
+      if (!localStorage.getItem('kishindo_bookings')) {
+        localStorage.setItem('kishindo_bookings', JSON.stringify([]));
       }
-      const raw = localStorage.getItem('kishindo_bookings');
-      if (raw && raw !== '[]' && raw !== '{}') {
-        localStorage.setItem('kishindo_initialized', 'true');
-        return;
-      }
-        const demoBookings = [
-          {
-            nbid: '116057573',
-            bookingType: 'Agent',
-            contactName: 'Tears Travel & Tours',
-            contactEmail: 'reservations@tearstravel.com',
-            checkIn: '2026-12-14',
-            checkOut: '2026-12-18',
-            nights: 4,
-            guestCount: 4,
-            suites: [
-              { name: 'Ussuri', pin: '4821', bedConfig: 'King Bed', status: 'Complete' },
-              { name: 'Tibo', pin: '7392', bedConfig: 'Twin Beds', status: 'Partial' }
-            ],
-            rate: 'SADC 10%',
-            extras: 'Conservation Levies',
-            depositDue: '2026-11-28',
-            balanceDue: '2026-10-30',
-            notes: 'High-profile photographic guests.',
-            createdAt: new Date().toISOString()
-          },
-          {
-            nbid: '120731359',
-            bookingType: 'Direct',
-            contactName: 'Dr. Alistair & Sarah Finch',
-            contactEmail: 'afinch@conservationtrust.uk',
-            checkIn: '2027-01-10',
-            checkOut: '2027-01-14',
-            nights: 4,
-            guestCount: 2,
-            suites: [
-              { name: 'Zaria', pin: '5190', bedConfig: 'King Bed', status: 'Pending' }
-            ],
-            rate: 'Rack Rate',
-            extras: 'Conservation Levies, Private Photographic Vehicle',
-            depositDue: '2026-12-05',
-            balanceDue: '2026-11-26',
-            notes: 'Anniversary celebration.',
-            createdAt: new Date().toISOString()
-          }
-        ];
-        localStorage.setItem('kishindo_bookings', JSON.stringify(demoBookings));
-
       if (!localStorage.getItem('kishindo_responses')) {
-        const demoResponses = {
-          '116057573_Ussuri': {
-            nbid: '116057573',
-            suite: 'Ussuri',
-            PrimaryEmail: 'emily.carter@safari-enthusiast.com',
-            BookingAgency: 'Tears Travel & Tours',
-            CheckInDate: '2026-12-14',
-            CheckOutDate: '2026-12-18',
-            Guest1FullName: 'Emily Carter',
-            Guest1VisitedBefore: '',
-            Guest1VisitYear: '',
-            HasGuest2: '',
-            Guest2FullName: '',
-            Guest2VisitedBefore: '',
-            Guest1Nationality: 'British',
-            Guest2Nationality: '',
-            RoomConfiguration: 'King Bed',
-            Guest1HasDiet: '',
-            Guest1DietaryRequirements: '',
-            Guest1HasMed: '',
-            Guest1MedicalConditions: '',
-            ReasonsForStay: ['Tiger photography', 'Cheetah photography', 'A special occasion or celebration'],
-            SpecialOccasions: '10th Wedding Anniversary celebration during our stay',
-            TransportMethod: ['Private Road Shuttle from Bloemfontein'],
-            FlightInDetails: 'Airlink 4Z 703, arriving 10h20',
-            FlightOutDetails: 'Airlink 4Z 712, departing 14h20',
-            CheckInTime: '14h00',
-            GuestContactNumbers: '+44 7700 900451',
-            EmergencyContactDetails: 'Edward Carter (Brother): +44 7700 900892',
-            InsuranceDetails: 'Allianz Global Medical & Travel #AG-882194',
-            Status: 'Complete',
-            updatedAt: new Date().toISOString()
-          }
-        };
-        localStorage.setItem('kishindo_responses', JSON.stringify(demoResponses));
+        localStorage.setItem('kishindo_responses', JSON.stringify({}));
       }
       localStorage.setItem('kishindo_initialized', 'true');
     },
@@ -256,6 +174,25 @@
       const responses = JSON.parse(localStorage.getItem('kishindo_responses') || '{}');
       Object.keys(responses).forEach(k => { if (k.startsWith(String(nbid) + '_')) delete responses[k]; });
       localStorage.setItem('kishindo_responses', JSON.stringify(responses));
+    },
+
+    async clearAllBookings() {
+      if (this.db) {
+        try {
+          const bSnap = await this.db.collection('bookings').get();
+          const bBatch = this.db.batch();
+          bSnap.forEach(doc => bBatch.delete(doc.ref));
+          await bBatch.commit();
+
+          const rSnap = await this.db.collection('responses').get();
+          const rBatch = this.db.batch();
+          rSnap.forEach(doc => rBatch.delete(doc.ref));
+          await rBatch.commit();
+        } catch(e) { console.warn('Firestore clearAllBookings error:', e); }
+      }
+      localStorage.setItem('kishindo_bookings', JSON.stringify([]));
+      localStorage.setItem('kishindo_responses', JSON.stringify({}));
+      localStorage.setItem('kishindo_initialized', 'true');
     },
 
     async saveResponse(nbid, suite, data, isComplete = false) {
@@ -1736,84 +1673,113 @@ https://kishindowild.com/`;
     openBookingDetail(booking.nbid);
   }
 
-  // ── Lodge Anchor: NightsBridge Import ──
-  function openNightsBridgeModal() {
-    document.getElementById("nightsBridgeModal").classList.add("active");
-  }
+  // ── Lodge Anchor: NightsBridge Import (.xlsx, .xls, .csv) ──
+  function parseDelimitedTextToMatrix(rawText) {
+    const text = String(rawText || "").replace(/^\uFEFF/, "").trim();
+    if (!text) return [];
+    const lines = text.split(/\r?\n/).filter(l => l.trim().length > 0);
+    if (!lines.length) return [];
 
-  function closeNightsBridgeModal() {
-    document.getElementById("nightsBridgeModal").classList.remove("active");
-  }
-
-  function handleNightsBridgeFileInput(event) {
-    const file = event.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      document.getElementById("nb_csv_textarea").value = e.target.result;
+    // Auto-detect delimiter across first few non-empty lines (, vs ; vs tab)
+    const sampleLines = lines.slice(0, Math.min(10, lines.length));
+    const countUnquoted = (line, delim) => {
+      let count = 0, inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        if (line[i] === '"') inQ = !inQ;
+        else if (!inQ && line[i] === delim) count++;
+      }
+      return count;
     };
-    reader.readAsText(file);
-  }
+    const tabScore = sampleLines.reduce((s, l) => s + countUnquoted(l, "\t"), 0);
+    const semiScore = sampleLines.reduce((s, l) => s + countUnquoted(l, ";"), 0);
+    const commaScore = sampleLines.reduce((s, l) => s + countUnquoted(l, ","), 0);
 
-  async function processNightsBridgeImport() {
-    const text = document.getElementById("nb_csv_textarea").value.trim();
-    if (!text) {
-      alert("Please upload a CSV file or paste NightsBridge booking data.");
-      return;
-    }
+    let delimiter = ",";
+    if (tabScore >= Math.max(semiScore, commaScore) && tabScore > 0) delimiter = "\t";
+    else if (semiScore > commaScore) delimiter = ";";
 
-    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    if (lines.length < 2) {
-      alert("The data appears empty or has no header row.");
-      return;
-    }
-
-    function parseCSVLine(line) {
+    const parseLine = (line) => {
       const result = [];
-      let cur = "";
-      let inQuotes = false;
+      let cur = "", inQuotes = false;
       for (let i = 0; i < line.length; i++) {
         const c = line[i];
-        if (c === '"') inQuotes = !inQuotes;
-        else if (c === "," && !inQuotes) { result.push(cur.trim().replace(/^"|"$/g, "")); cur = ""; }
-        else cur += c;
+        if (c === '"') {
+          if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
+          else inQuotes = !inQuotes;
+        } else if (c === delimiter && !inQuotes) {
+          result.push(cur.trim().replace(/^"|"$/g, ""));
+          cur = "";
+        } else {
+          cur += c;
+        }
       }
       result.push(cur.trim().replace(/^"|"$/g, ""));
       return result;
+    };
+
+    return lines.map(parseLine);
+  }
+
+  function detectNightsBridgeColumns(matrix) {
+    if (!Array.isArray(matrix) || matrix.length < 2) return null;
+
+    // Scan up to first 25 rows to locate actual table header row (skips NightsBridge report title/metadata banners)
+    let bestRowIdx = -1;
+    let bestScore = -1;
+    const maxScan = Math.min(25, matrix.length - 1);
+
+    for (let r = 0; r < maxScan; r++) {
+      const row = matrix[r] || [];
+      const norm = row.map(c => String(c || "").toLowerCase().trim().replace(/[^a-z0-9]/g, ""));
+      const nonEmpty = norm.filter(Boolean);
+      if (nonEmpty.length < 2) continue;
+
+      let score = 0;
+      if (norm.some(h => /^(bookingnumber|bookingno|bookingid|nbbookingid|nightsbridgebookingid|nbid|bbid|reservationnumber|reservationno|resno|resnumber|bookingref|booking)$/.test(h) || (/booking(no|number|id|ref)/.test(h) && !/agent|date|status/.test(h)))) score += 3;
+      if (norm.some(h => /arrival|checkin|startdate|arrivedate/.test(h) && !/amount|total|deposit/.test(h))) score += 2;
+      if (norm.some(h => /departure|checkout|enddate|departdate/.test(h) && !/amount|total|deposit/.test(h))) score += 2;
+      if (norm.some(h => /^(room|unit|suite|accommodation|roomname|unitname|roomtype|suitetype)$/.test(h) || /(roomname|unitname|suitetype|roomtype)/.test(h))) score += 2;
+      if (norm.some(h => /(guestname|clientname|customername|leadguest|surname|lastname|firstname|bookedby)/.test(h) || /^(guest|client|customer|name)$/.test(h))) score += 2;
+      if (norm.some(h => /(adults|children|pax|status|agent|customerno|clientno|customernumber|clientnumber)/.test(h))) score += 1;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestRowIdx = r;
+      }
     }
 
-    const rawHeaders = parseCSVLine(lines[0]);
+    if (bestRowIdx === -1 || bestScore < 4) return null;
+
+    const rawHeaders = (matrix[bestRowIdx] || []).map(h => String(h || "").trim());
     const headers = rawHeaders.map(h => h.toLowerCase().trim().replace(/[^a-z0-9]/g, ""));
 
-    // Priority-based column finder with exclusion support
     const findCol = (priorityTerms, excludeRegex = null) => {
       for (const term of priorityTerms) {
-        const idx = headers.findIndex(h => {
-          if (excludeRegex && excludeRegex.test(h)) return false;
-          return h === term || h.includes(term);
-        });
-        if (idx !== -1) return idx;
+        const exactIdx = headers.findIndex(h => h === term && (!excludeRegex || !excludeRegex.test(h)));
+        if (exactIdx !== -1) return exactIdx;
+        const incIdx = headers.findIndex(h => h.includes(term) && (!excludeRegex || !excludeRegex.test(h)));
+        if (incIdx !== -1) return incIdx;
       }
       return -1;
     };
 
-    // 1. Booking Number / NBID (Must NEVER match Agent Reference or Invoice/Property Ref)
+    // 1. Booking Number / NBID (Strictly ignores Agent Ref, Invoice Ref, Property Ref, Dates)
     let nbidIdx = findCol(
       [
         "bookingnumber", "bookingno", "bookingid", "nbbookingid", "nightsbridgebookingid",
         "nbid", "bbid", "reservationnumber", "reservationno", "resno", "resnumber",
-        "nightsbridgeref", "nightsbridgereference"
+        "bookingref", "nightsbridgeref", "nightsbridgereference", "confirmationno"
       ],
-      /agent|client|customer|guest|property|invoice|voucher|channel/i
+      /agent|client|customer|guest|property|invoice|voucher|channel|date|time|status|type|stage|source|amount|total|deposit|balance|fee/i
     );
     if (nbidIdx === -1) {
       nbidIdx = headers.findIndex(h => {
-        if (/agent|client|customer|guest|property|invoice|voucher|channel/i.test(h)) return false;
-        return /^(booking|reference|ref|foliono|folio)$/i.test(h) || (/(reference|ref)/i.test(h) && !/agent/i.test(h));
+        if (/agent|client|customer|guest|property|invoice|voucher|channel|date|time|status|type|stage|source|amount|total|deposit|balance|fee/i.test(h)) return false;
+        return /^(booking|reference|ref|foliono|folio|res)$/.test(h);
       });
     }
 
-    // 2. Customer / Client Number, Guest Name & Email
+    // 2. Customer / Client Number
     const customerNoIdx = findCol(
       [
         "customernumber", "customerno", "customerid", "customercode", "custno", "custid",
@@ -1822,101 +1788,324 @@ https://kishindowild.com/`;
       ],
       /agent|agency|booking/i
     );
-    const nameIdx = findCol(
-      ["guestname", "clientname", "customername", "leadguest", "contactname", "fullname", "guest", "client", "customer", "lead", "contact"],
-      /agent|agency|operator|channel|company|number|no$|num|id$|code|email|mail|phone|tel|mobile/i
+
+    // 3. Guest Name (Handles Full Name columns AND split Title + First Name + Surname columns)
+    const titleIdx = headers.findIndex(h => /^(title|salutation)$/.test(h));
+    const firstNameIdx = findCol(
+      ["guestfirstname", "clientfirstname", "customerfirstname", "firstname", "forename", "givenname"],
+      /agent|agency|surname|lastname/i
     );
+    const surnameIdx = findCol(
+      ["guestsurname", "clientsurname", "customersurname", "guestlastname", "clientlastname", "surname", "lastname", "familyname"],
+      /agent|agency/i
+    );
+    const nameIdx = findCol(
+      ["guestname", "clientname", "customername", "leadguest", "contactname", "fullname", "bookedby", "primaryguest", "guest", "client", "customer", "lead", "contact", "name"],
+      /agent|agency|operator|channel|company|number|no$|num|id$|code|email|mail|phone|tel|mobile|count|pax|qty|type|status|date|notes/i
+    );
+
     const emailIdx = findCol(
-      ["guestemail", "clientemail", "customeremail", "email", "mail"],
+      ["guestemail", "clientemail", "customeremail", "emailaddress", "email", "mail"],
       /agent|agency|channel|company|number|id$/i
     );
 
-    // 3. Arrival / Check-in Date (Must exclude payment amounts, deposit, total, time, fees)
+    // 4. Arrival / Check-in & Departure / Check-out
     let checkinIdx = findCol(
       ["checkindate", "checkin", "arrivaldate", "arrival", "startdate", "arrivedate", "fromdate"],
       /deposit|total|amount|paid|cost|price|balance|rate|time|fee|levy/i
     );
     if (checkinIdx === -1) {
-      checkinIdx = headers.findIndex(h => {
-        if (/deposit|total|amount|paid|cost|price|balance|rate|time|fee|levy/i.test(h)) return false;
-        return /^from$/i.test(h) || /^arr(ival)?$/i.test(h);
-      });
+      checkinIdx = headers.findIndex(h => !/deposit|total|amount|paid|cost|price|balance|rate|time|fee|levy/i.test(h) && (/^from$/.test(h) || /^arr(ival)?$/.test(h)));
     }
 
-    // 4. Departure / Check-out Date (Must NEVER match "total", "deposit", or other payment columns!)
     let checkoutIdx = findCol(
       ["checkoutdate", "checkout", "departuredate", "departure", "enddate", "departdate", "todate"],
       /deposit|total|amount|paid|cost|price|balance|rate|time|fee|levy/i
     );
     if (checkoutIdx === -1) {
-      checkoutIdx = headers.findIndex(h => {
-        if (/deposit|total|amount|paid|cost|price|balance|rate|time|fee|levy/i.test(h)) return false;
-        return /^depart/i.test(h) || /^to$/i.test(h) || /^checkout$/i.test(h);
-      });
+      checkoutIdx = headers.findIndex(h => !/deposit|total|amount|paid|cost|price|balance|rate|time|fee|levy/i.test(h) && (/^depart/.test(h) || /^to$/.test(h) || /^checkout$/.test(h)));
     }
 
     // 5. Room / Accommodation
-    const roomIdx = findCol(["roomname", "unitname", "suitetype", "roomtype", "room", "unit", "accommodation", "suite"]);
+    const roomIdx = findCol(
+      ["roomname", "unitname", "suitetype", "roomtype", "room", "unit", "accommodation", "suite"],
+      /rate|price|amount|total|count|qty|notes|nights/i
+    );
 
     // 6. Guest Count / Pax (Includes Adults + Children!)
     const totalPaxIdx = findCol(["totalpax", "totalguests", "totalpersons", "allpax"]);
-    const adultsIdx = findCol(["adults", "adult", "paxadults"], /total/i);
-    const childrenIdx = findCol(["children", "child", "kids", "infants", "paxchildren"]);
-    const genericPaxIdx = findCol(["pax", "guests", "persons", "occupancy", "qty"]);
+    const adultsIdx = findCol(["adults", "adult", "paxadults"], /total|rate|price/i);
+    const childrenIdx = findCol(["children", "child", "kids", "infants", "paxchildren"], /total|rate|price/i);
+    const genericPaxIdx = findCol(["pax", "guests", "persons", "occupancy", "qty"], /rate|price|amount/i);
 
     // 7. Status & Agency
     const statusIdx = findCol(["bookingstatus", "status", "state"]);
-    const agentIdx = findCol(["agentname", "agencyname", "agency", "agent", "source", "channel", "touroperator", "dmc", "company"], /email|mail|ref/i);
+    const agentIdx = findCol(["agentname", "agencyname", "agency", "agent", "source", "channel", "touroperator", "dmc", "company"], /email|mail|ref|no$|number|id$/i);
     const agentEmailIdx = findCol(["agentemail", "agencyemail", "channelmail", "companyemail", "agentmail"]);
     const agentRefIdx = findCol(["agentref", "agentreference", "channelref", "agencyref"]);
+
+    const extractGuestName = (cols) => {
+      const clean = (idx) => (idx !== -1 && cols[idx] != null) ? String(cols[idx]).trim() : "";
+      const title = clean(titleIdx);
+      const first = clean(firstNameIdx);
+      const surname = clean(surnameIdx);
+      const combined = clean(nameIdx);
+
+      if (surname) {
+        if (combined && nameIdx !== firstNameIdx && nameIdx !== surnameIdx && combined.toLowerCase().includes(surname.toLowerCase())) {
+          return (title && !combined.toLowerCase().startsWith(title.toLowerCase())) ? `${title} ${combined}` : combined;
+        }
+        const firstPart = first || (nameIdx !== surnameIdx ? combined : "");
+        return [title, firstPart, surname].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+      }
+      if (combined) return [title, combined].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+      if (first) return [title, first].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+      return "";
+    };
+
+    const dataRows = matrix.slice(bestRowIdx + 1).filter(r => Array.isArray(r) && r.some(c => String(c || "").trim() !== ""));
+
+    return {
+      headerRowIdx: bestRowIdx,
+      rawHeaders,
+      dataRows,
+      nbidIdx,
+      customerNoIdx,
+      nameIdx,
+      firstNameIdx,
+      surnameIdx,
+      titleIdx,
+      emailIdx,
+      checkinIdx,
+      checkoutIdx,
+      roomIdx,
+      totalPaxIdx,
+      adultsIdx,
+      childrenIdx,
+      genericPaxIdx,
+      statusIdx,
+      agentIdx,
+      agentEmailIdx,
+      agentRefIdx,
+      extractGuestName
+    };
+  }
+
+  function formatImportDate(val, fallbackDate) {
+    if (val == null || val === "") return fallbackDate || new Date().toISOString().split("T")[0];
+
+    // Excel serial number (e.g. 46370 from XLSX raw cell)
+    if (typeof val === "number" && val > 36526 && val < 65000) {
+      if (typeof XLSX !== "undefined" && XLSX.SSF && XLSX.SSF.parse_date_code) {
+        const dc = XLSX.SSF.parse_date_code(val);
+        if (dc && dc.y && dc.m && dc.d) {
+          return `${dc.y}-${String(dc.m).padStart(2, "0")}-${String(dc.d).padStart(2, "0")}`;
+        }
+      }
+      const utc = new Date(Date.UTC(1899, 11, 30) + Math.round(val) * 86400000);
+      return utc.toISOString().split("T")[0];
+    }
+
+    if (val instanceof Date && !isNaN(val.getTime())) {
+      const adj = new Date(val.getTime() + 12 * 3600000);
+      return adj.toISOString().split("T")[0];
+    }
+
+    const cleaned = String(val).trim();
+    // Reject payment amounts, currencies, decimals
+    if (/^[R$€£]|(\.\d{2}$)/.test(cleaned.replace(/\s/g, "")) || (/^\d{5,}$/.test(cleaned) && !(Number(cleaned) > 36526 && Number(cleaned) < 65000))) {
+      return fallbackDate || new Date().toISOString().split("T")[0];
+    }
+
+    if (/^\d{4}-\d{2}-\d{2}$/.test(cleaned)) return cleaned;
+
+    const parts = cleaned.split(/[-/.]/);
+    if (parts.length === 3) {
+      if (parts[0].length === 4) {
+        return `${parts[0]}-${parts[1].padStart(2, "0")}-${parts[2].padStart(2, "0")}`;
+      }
+      if (parts[2].length === 2) parts[2] = "20" + parts[2];
+      return `${parts[2]}-${parts[1].padStart(2, "0")}-${parts[0].padStart(2, "0")}`;
+    }
+
+    const d = new Date(cleaned);
+    if (!isNaN(d.getTime()) && d.getFullYear() >= 2020 && d.getFullYear() <= 2040) {
+      const pad = (n) => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    }
+
+    return fallbackDate || new Date().toISOString().split("T")[0];
+  }
+
+  function renderNightsBridgeMappingPreview(parsed) {
+    const previewEl = document.getElementById("nb_import_preview");
+    if (!previewEl) return;
+    if (!parsed) {
+      previewEl.style.display = "block";
+      previewEl.style.borderLeftColor = "var(--error-rust)";
+      previewEl.innerHTML = `<strong style="color:var(--error-rust);">⚠️ Could not automatically detect a NightsBridge header row.</strong><br>Ensure your spreadsheet or pasted text includes column headers such as <code>Booking Number</code>, <code>Guest Name</code> (or <code>Surname</code>), <code>Arrival</code>, <code>Departure</code>, and <code>Room</code>.`;
+      return;
+    }
+
+    const sampleRow = parsed.dataRows[0] || [];
+    const colLabel = (idx) => idx !== -1 ? `<strong>${parsed.rawHeaders[idx]}</strong> (e.g. <code>${sampleRow[idx] ?? '—'}</code>)` : `<span style="color:var(--error-rust);">Not found</span>`;
+    const guestColDesc = parsed.surnameIdx !== -1
+      ? `<strong>${[parsed.firstNameIdx !== -1 ? parsed.rawHeaders[parsed.firstNameIdx] : null, parsed.rawHeaders[parsed.surnameIdx]].filter(Boolean).join(" + ")}</strong> (e.g. <code>${parsed.extractGuestName(sampleRow) || '—'}</code>)`
+      : (parsed.nameIdx !== -1 ? `<strong>${parsed.rawHeaders[parsed.nameIdx]}</strong> (e.g. <code>${parsed.extractGuestName(sampleRow) || '—'}</code>)` : `<span style="color:var(--error-rust);">Not found</span>`);
+
+    previewEl.style.display = "block";
+    previewEl.style.borderLeftColor = (parsed.nbidIdx !== -1 && (parsed.nameIdx !== -1 || parsed.surnameIdx !== -1)) ? "var(--olive-sage)" : "var(--brand-ochre)";
+    previewEl.innerHTML = `
+      <div style="font-weight:700; text-transform:uppercase; letter-spacing:0.1em; font-size:10px; color:var(--charcoal-dark); margin-bottom:6px;">
+        Detected Spreadsheet Columns · Header Row ${parsed.headerRowIdx + 1} · ${parsed.dataRows.length} Row(s) Ready
+      </div>
+      <div>• <strong>Booking ID (NBID):</strong> ${colLabel(parsed.nbidIdx)}</div>
+      <div>• <strong>Customer / Client No:</strong> ${colLabel(parsed.customerNoIdx)}</div>
+      <div>• <strong>Guest Name:</strong> ${guestColDesc}</div>
+      <div>• <strong>Dates:</strong> Check-In → ${colLabel(parsed.checkinIdx)} · Check-Out → ${colLabel(parsed.checkoutIdx)}</div>
+      <div>• <strong>Suite & Pax:</strong> Room → ${colLabel(parsed.roomIdx)} · Adults ${parsed.adultsIdx !== -1 ? `(${parsed.rawHeaders[parsed.adultsIdx]})` : ''} ${parsed.childrenIdx !== -1 ? `+ Children (${parsed.rawHeaders[parsed.childrenIdx]})` : ''}</div>
+    `;
+  }
+
+  function openNightsBridgeModal() {
+    State.pendingImportMatrix = null;
+    const fileInput = document.getElementById("nb_file_input");
+    if (fileInput) fileInput.value = "";
+    const statusEl = document.getElementById("nb_file_status");
+    if (statusEl) statusEl.textContent = "Supports direct NightsBridge .xlsx exports as well as comma/semicolon CSV files";
+    const previewEl = document.getElementById("nb_import_preview");
+    if (previewEl) previewEl.style.display = "none";
+    document.getElementById("nightsBridgeModal").classList.add("active");
+  }
+
+  function closeNightsBridgeModal() {
+    document.getElementById("nightsBridgeModal").classList.remove("active");
+  }
+
+  function handleNightsBridgeTextInput() {
+    State.pendingImportMatrix = null;
+    const text = document.getElementById("nb_csv_textarea").value.trim();
+    const previewEl = document.getElementById("nb_import_preview");
+    if (!text) {
+      if (previewEl) previewEl.style.display = "none";
+      return;
+    }
+    const matrix = parseDelimitedTextToMatrix(text);
+    renderNightsBridgeMappingPreview(detectNightsBridgeColumns(matrix));
+  }
+
+  function handleNightsBridgeFileInput(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    const statusEl = document.getElementById("nb_file_status");
+    const isExcel = /\.(xlsx|xls)$/i.test(file.name);
+
+    if (isExcel) {
+      if (typeof XLSX === "undefined") {
+        alert("Excel reader library failed to load. Please refresh the page and try again.");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const data = new Uint8Array(e.target.result);
+          const wb = XLSX.read(data, { type: "array", cellDates: false });
+          let chosenMatrix = [];
+          let parsed = null;
+          for (const sheetName of wb.SheetNames) {
+            const ws = wb.Sheets[sheetName];
+            const m = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: "" });
+            const attempt = detectNightsBridgeColumns(m);
+            if (attempt) {
+              chosenMatrix = m;
+              parsed = attempt;
+              break;
+            }
+            if (!chosenMatrix.length && m.length > 1) chosenMatrix = m;
+          }
+          State.pendingImportMatrix = chosenMatrix;
+          if (statusEl) statusEl.innerHTML = `<strong style="color:var(--olive-sage);">Loaded Excel file:</strong> ${file.name}`;
+          const previewText = chosenMatrix.slice(0, 15).map(r => r.map(c => (typeof c === "number" && c > 36526 && c < 65000) ? formatImportDate(c) : String(c ?? "")).join("\t")).join("\n");
+          document.getElementById("nb_csv_textarea").value = previewText;
+          renderNightsBridgeMappingPreview(parsed || detectNightsBridgeColumns(chosenMatrix));
+        } catch (err) {
+          alert("Could not read this Excel file: " + err.message);
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    } else {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        State.pendingImportMatrix = null;
+        if (statusEl) statusEl.innerHTML = `<strong style="color:var(--olive-sage);">Loaded CSV file:</strong> ${file.name}`;
+        document.getElementById("nb_csv_textarea").value = e.target.result;
+        const matrix = parseDelimitedTextToMatrix(e.target.result);
+        renderNightsBridgeMappingPreview(detectNightsBridgeColumns(matrix));
+      };
+      reader.readAsText(file);
+    }
+  }
+
+  async function processNightsBridgeImport() {
+    let matrix = State.pendingImportMatrix;
+    if (!matrix || !matrix.length) {
+      const text = document.getElementById("nb_csv_textarea").value.trim();
+      if (!text) {
+        alert("Please upload your NightsBridge .xlsx / .csv file or paste booking data.");
+        return;
+      }
+      matrix = parseDelimitedTextToMatrix(text);
+    }
+
+    const parsed = detectNightsBridgeColumns(matrix);
+    if (!parsed) {
+      alert("Could not find valid NightsBridge column headers (Booking Number, Guest Name/Surname, Arrival, Departure, Room). Please verify your file and try again.");
+      return;
+    }
+
+    if (parsed.nbidIdx === -1) {
+      alert("No Booking Number / NBID column was detected in this file. Import cancelled so incorrect IDs are never generated.");
+      return;
+    }
+
+    const {
+      dataRows, nbidIdx, customerNoIdx, emailIdx, checkinIdx, checkoutIdx,
+      roomIdx, totalPaxIdx, adultsIdx, childrenIdx, genericPaxIdx,
+      statusIdx, agentIdx, agentEmailIdx, agentRefIdx, extractGuestName
+    } = parsed;
 
     const existingBookings = await DataStore.getBookings();
     let importedBookingsCount = 0;
     let importedRoomsCount = 0;
     let skippedCount = 0;
+    let ignoredSummaryRows = 0;
     const seenInBatch = new Set();
 
-    const parseDate = (dStr, fallbackDate) => {
-      if (!dStr) return fallbackDate || new Date().toISOString().split("T")[0];
-      const cleaned = String(dStr).trim();
-
-      // Guard: reject payment amounts, currencies, total amounts, or phone numbers
-      // e.g. "R 15,000.00", "15000.00", "$500", "35000"
-      if (/^[R$€£]|(\.\d{2}$)/.test(cleaned.replace(/\s/g, "")) || /^\d{5,}$/.test(cleaned)) {
-        return fallbackDate || new Date().toISOString().split("T")[0];
+    for (const cols of dataRows) {
+      const rawFirst = String(cols[0] ?? "").trim();
+      if (/^(total|grand total|subtotal|count|average|report|printed)/i.test(rawFirst)) {
+        ignoredSummaryRows++;
+        continue;
       }
 
-      // Format: YYYY-MM-DD
-      if (/^\d{4}-\d{2}-\d{2}$/.test(cleaned)) return cleaned;
+      const rawNbidVal = cols[nbidIdx];
+      let nbidStr = (typeof rawNbidVal === "number")
+        ? String(Math.trunc(rawNbidVal))
+        : String(rawNbidVal ?? "").trim().replace(/^#/, "");
 
-      // Format: DD/MM/YYYY or DD-MM-YYYY or YYYY/MM/DD
-      const parts = cleaned.split(/[-/.]/);
-      if (parts.length === 3) {
-        if (parts[0].length === 4) {
-          // YYYY-MM-DD
-          return `${parts[0]}-${parts[1].padStart(2, "0")}-${parts[2].padStart(2, "0")}`;
-        }
-        // DD-MM-YYYY (South Africa / NightsBridge standard)
-        return `${parts[2]}-${parts[1].padStart(2, "0")}-${parts[0].padStart(2, "0")}`;
+      // Prefer exact numeric booking digits when prefixed (e.g. "NB-116057573"), keep alphanumeric if mixed
+      const digitsOnly = nbidStr.replace(/[^0-9]/g, "");
+      const nbid = (digitsOnly.length >= 4 && !/[a-z]/i.test(nbidStr.replace(/^(nb|bb|res|bk)[-_\s]*/i, "")))
+        ? digitsOnly
+        : nbidStr.replace(/\s+/g, "");
+
+      // Skip blank/footer rows without an actual NBID (NEVER invent random NBIDs!)
+      if (!nbid || nbid.length < 2) {
+        ignoredSummaryRows++;
+        continue;
       }
 
-      // Try Date parsing for strings like "14 Dec 2026" or "14-Dec-2026"
-      const d = new Date(cleaned);
-      if (!isNaN(d.getTime()) && d.getFullYear() >= 2020 && d.getFullYear() <= 2040) {
-        const pad = (n) => String(n).padStart(2, "0");
-        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-      }
-
-      return fallbackDate || new Date().toISOString().split("T")[0];
-    };
-
-    for (let i = 1; i < lines.length; i++) {
-      const cols = parseCSVLine(lines[i]);
-      if (cols.length < 2) continue;
-
-      const rawNbid = nbidIdx !== -1 ? cols[nbidIdx] : "";
-      const nbid = rawNbid ? rawNbid.replace(/[^0-9]/g, "") : String(100000000 + Math.floor(Math.random() * 900000000));
-      const roomRaw = roomIdx !== -1 ? cols[roomIdx] : "";
+      const roomRaw = roomIdx !== -1 ? String(cols[roomIdx] ?? "").trim() : "";
 
       let suiteName = "Ussuri";
       if (/tibo|suite\s*1\b|room\s*1\b/i.test(roomRaw)) suiteName = "Tibo";
@@ -1933,9 +2122,11 @@ https://kishindowild.com/`;
       }
       seenInBatch.add(batchKey);
 
-      const customerNumber = customerNoIdx !== -1 ? cols[customerNoIdx].trim() : "";
-      const contactName = nameIdx !== -1 ? cols[nameIdx] : "Valued Guest";
-      const contactEmail = emailIdx !== -1 ? cols[emailIdx] : "";
+      const customerNumber = customerNoIdx !== -1 ? String(cols[customerNoIdx] ?? "").trim() : "";
+      const extractedName = extractGuestName(cols);
+      const agentRaw = agentIdx !== -1 ? String(cols[agentIdx] ?? "").trim() : "";
+      const contactName = extractedName || (agentRaw ? `${agentRaw} Guest` : "Guest Name Pending");
+      const contactEmail = emailIdx !== -1 ? String(cols[emailIdx] ?? "").trim() : "";
       const checkInRaw = checkinIdx !== -1 ? cols[checkinIdx] : "";
       const checkOutRaw = checkoutIdx !== -1 ? cols[checkoutIdx] : "";
 
@@ -1953,12 +2144,11 @@ https://kishindowild.com/`;
           pax = parseInt(cols[genericPaxIdx], 10) || 0;
         }
       }
-      if (pax <= 0) pax = 2; // Default fallback
+      if (pax <= 0) pax = 2;
 
-      const rawStatus = statusIdx !== -1 ? cols[statusIdx].toLowerCase() : "";
-      const agentRaw = agentIdx !== -1 ? cols[agentIdx] : "";
-      const agentEmailRaw = agentEmailIdx !== -1 ? cols[agentEmailIdx] : "";
-      const agentRef = agentRefIdx !== -1 ? cols[agentRefIdx] : "";
+      const rawStatus = statusIdx !== -1 ? String(cols[statusIdx] ?? "").toLowerCase() : "";
+      const agentEmailRaw = agentEmailIdx !== -1 ? String(cols[agentEmailIdx] ?? "").trim() : "";
+      const agentRef = agentRefIdx !== -1 ? String(cols[agentRefIdx] ?? "").trim() : "";
 
       // Check if a booking with this NBID already exists (either in DB or created in this batch)
       const existingBooking = existingBookings.find(b => String(b.nbid) === String(nbid));
@@ -1970,12 +2160,10 @@ https://kishindowild.com/`;
           s => s && s.name && s.name.toLowerCase() === suiteName.toLowerCase()
         );
         if (suiteAlreadyExists) {
-          // Both NBID and Room already exist -> skip duplicate
           skippedCount++;
           continue;
         }
 
-        // Same NBID, but a new room: add the suite with its own PIN to this reservation!
         const actorEmail = window.KishindoApp.currentStaffEmail || "system";
         const now = new Date().toISOString();
         const pin = String(Math.floor(1000 + Math.random() * 9000));
@@ -1998,17 +2186,17 @@ https://kishindowild.com/`;
         continue;
       }
 
-      // New reservation: parse dates cleanly
-      const checkIn = parseDate(checkInRaw);
+      // New reservation: parse dates cleanly (handles both Excel serial dates & text dates)
+      const checkIn = formatImportDate(checkInRaw);
       const defaultCheckout = new Date(new Date(checkIn).getTime() + 86400000).toISOString().split("T")[0];
-      const checkOut = parseDate(checkOutRaw, defaultCheckout);
+      const checkOut = formatImportDate(checkOutRaw, defaultCheckout);
       const ciDate = new Date(checkIn);
       const coDate = new Date(checkOut);
       const nights = Math.max(1, Math.round((coDate - ciDate) / (1000 * 60 * 60 * 24)));
 
       let stage = "Confirmed";
       if (/cancel/i.test(rawStatus)) stage = "Cancelled";
-      else if (/provisional|quote|inquiry/i.test(rawStatus)) stage = "Provisional";
+      else if (/provisional|quote|inquiry|enquiry/i.test(rawStatus)) stage = "Provisional";
       else if (/paid|settled|cleared/i.test(rawStatus)) stage = "Sanctuary Ready";
 
       const bookingType = agentRaw && !/direct|website/i.test(agentRaw) ? "Agent" : "Direct";
@@ -2056,7 +2244,7 @@ https://kishindowild.com/`;
     localStorage.setItem("kishindo_bookings", JSON.stringify(existingBookings));
     await loadStaffDashboard();
     closeNightsBridgeModal();
-    alert(`NightsBridge Import Complete:\n• ${importedBookingsCount} new reservation(s) imported\n• ${importedRoomsCount} additional suite(s) allocated to existing reservations\n• ${skippedCount} duplicate (NBID + room) row(s) skipped`);
+    alert(`NightsBridge Import Complete:\n• ${importedBookingsCount} new reservation(s) imported\n• ${importedRoomsCount} additional suite(s) allocated to existing reservations\n• ${skippedCount} duplicate (NBID + room) row(s) skipped${ignoredSummaryRows ? `\n• ${ignoredSummaryRows} summary/blank row(s) ignored` : ''}`);
   }
 
   window.KishindoApp = {
@@ -2079,7 +2267,23 @@ https://kishindowild.com/`;
     openNightsBridgeModal,
     closeNightsBridgeModal,
     handleNightsBridgeFileInput,
+    handleNightsBridgeTextInput,
     processNightsBridgeImport,
+    async clearDatabaseAction() {
+      const role = typeof DataStore.getUserRole === 'function' ? await DataStore.getUserRole() : window.KishindoApp.currentStaffRole;
+      if (role !== 'admin') {
+        alert('Clearing all bookings is restricted to Administrators only.');
+        return;
+      }
+      const count = (State.staffBookings || []).length;
+      if (!confirm(`⚠️ CLEAR ALL BOOKINGS FROM DATABASE?\n\nThis will permanently remove all ${count} booking(s) and guest pre-arrival responses so you can import fresh NightsBridge data.\n\nTeam user accounts will be preserved.`)) {
+        return;
+      }
+      await DataStore.clearAllBookings();
+      closeBookingDetail();
+      await loadStaffDashboard();
+      alert('All bookings and guest pre-arrival responses have been cleared. You are ready to import your live NightsBridge .xlsx file.');
+    },
     printDocument,
     copyOpsSummary() {
       const txt = document.getElementById('opsSummaryOutput').textContent;
@@ -2401,6 +2605,8 @@ https://kishindowild.com/`;
       // Admin-only buttons visibility
       const manageBtn = document.getElementById('manageTeamBtn');
       if (manageBtn) manageBtn.style.display = role === 'admin' ? 'inline-flex' : 'none';
+      const clearDbBtn = document.getElementById('clearAllBookingsBtn');
+      if (clearDbBtn) clearDbBtn.style.display = role === 'admin' ? 'inline-flex' : 'none';
 
       await loadStaffDashboard();
       showScreen('staffDashboardScreen');

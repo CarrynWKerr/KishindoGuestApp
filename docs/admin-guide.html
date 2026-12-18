@@ -264,7 +264,7 @@
   </div>
 
   <p style="font-size: 9.5pt;">
-    The Kishindo importer accepts raw CSV reports exported directly from NightsBridge PMS. Below is the complete specification of all recognized fields, column aliases, format rules, and intelligent fallback logic:
+    The Kishindo importer accepts <strong>raw <code>.xlsx</code> / <code>.xls</code> workbooks exported directly from NightsBridge PMS</strong> (no CSV conversion needed) as well as comma/semicolon CSV files. It automatically skips report title/banner rows above the column headers, displays a column mapping preview before import, and ignores total/summary footer rows:
   </p>
 
   <table>
@@ -300,10 +300,10 @@
       <tr>
         <td><strong>Lead Guest Name</strong></td>
         <td>
-          <span class="code-pill">Guest Name</span>, <span class="code-pill">Client Name</span>, <span class="code-pill">Customer Name</span>, <span class="code-pill">Lead Guest</span>, <span class="code-pill">Contact Name</span>, <span class="code-pill">Name</span>, <span class="code-pill">Guest</span>
+          <span class="code-pill">Guest Name</span>, <span class="code-pill">Client Name</span>, <span class="code-pill">Customer Name</span>, <span class="code-pill">Lead Guest</span>, <span class="code-pill">Booked By</span>, <span class="code-pill">Name</span>, <span class="code-pill">Guest</span>, OR split <span class="code-pill">Title</span> + <span class="code-pill">First Name</span> + <span class="code-pill">Surname</span>
         </td>
         <td>Full Name string (e.g. <span class="code-pill">Emily Carter</span>)</td>
-        <td>Excludes agent/agency names. Defaults to <span class="code-pill">Valued Guest</span> if omitted.</td>
+        <td>Combines split First Name + Surname automatically and excludes agent/company/number columns.</td>
       </tr>
       <tr>
         <td><strong>Lead Guest Email</strong></td>

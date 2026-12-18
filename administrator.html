@@ -106,10 +106,11 @@
           <div class="dashboard-actions-group" style="display:flex;gap:8px;flex-wrap:wrap;">
             <a href="/" target="_blank" class="btn btn-outline btn-sm" style="text-decoration:none;">🔑 Guest Login Portal ↗</a>
             <button class="btn btn-ochre btn-sm" onclick="window.KishindoApp.openNewBookingModal()">+ New Booking</button>
-            <button class="btn btn-outline btn-sm" onclick="window.KishindoApp.openNightsBridgeModal()">📥 Import NightsBridge</button>
+            <button class="btn btn-outline btn-sm" onclick="window.KishindoApp.openNightsBridgeModal()">📥 Import NightsBridge (.xlsx / .csv)</button>
             <button class="btn btn-primary btn-sm" onclick="window.KishindoApp.downloadMultiSheetExcel()">📊 Download Excel</button>
             <button class="btn btn-outline btn-sm" onclick="window.KishindoApp.downloadJSON()">⬇ Backup JSON</button>
             <button id="manageTeamBtn" class="btn btn-outline btn-sm" style="display:none;border-color:var(--brand-ochre);color:var(--brand-ochre);" onclick="window.KishindoApp.openManageTeamModal()">👥 Manage Team</button>
+            <button id="clearAllBookingsBtn" class="btn btn-danger btn-sm" style="display:none;" onclick="window.KishindoApp.clearDatabaseAction()">🗑️ Clear All Bookings</button>
           </div>
         </div>
 
@@ -630,19 +631,21 @@
       </div>
       <div class="modal-body">
         <p style="font-size:13px; color:var(--charcoal-muted); margin-bottom:16px;">
-          Import past or upcoming reservations directly from your NightsBridge booking summary sheet. Automatically captures agent details, client emails, and assigned suites.
+          Upload your raw <strong>NightsBridge <code>.xlsx</code> report</strong> directly (no need to convert to CSV), or upload/paste CSV data. Automatically detects report header rows, Guest Names, NBIDs, Client Numbers, Adults + Children, and multiple suites per booking.
         </p>
 
         <div class="dropzone-box" onclick="document.getElementById('nb_file_input').click()" style="border:2px dashed var(--border-light);padding:24px;text-align:center;border-radius:var(--radius-sm);cursor:pointer;background:var(--bg-white);margin-bottom:16px;">
-          <input type="file" id="nb_file_input" accept=".csv,text/csv" style="display:none;" onchange="window.KishindoApp.handleNightsBridgeFileInput(event)">
+          <input type="file" id="nb_file_input" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv" style="display:none;" onchange="window.KishindoApp.handleNightsBridgeFileInput(event)">
           <div style="font-size:24px; margin-bottom:6px;">📁</div>
-          <div style="font-size:13px; font-weight:600; color:var(--charcoal-dark);">Click to upload NightsBridge CSV</div>
-          <div style="font-size:11px; color:var(--charcoal-muted); margin-top:4px;">or paste booking summary text below</div>
+          <div style="font-size:13px; font-weight:600; color:var(--charcoal-dark);">Click to upload NightsBridge Excel (.xlsx) or CSV</div>
+          <div id="nb_file_status" style="font-size:11px; color:var(--charcoal-muted); margin-top:4px;">Supports direct NightsBridge .xlsx exports as well as comma/semicolon CSV files</div>
         </div>
 
+        <div id="nb_import_preview" style="display:none; background:var(--sand-light); border-left:3px solid var(--brand-ochre); padding:12px 14px; border-radius:var(--radius-sm); margin-bottom:14px; font-size:12px; line-height:1.5;"></div>
+
         <div class="field-group">
-          <label class="field-label">CSV Data / Booking Summary Text</label>
-          <textarea id="nb_csv_textarea" placeholder="Booking Number,Customer Number,Guest Name,Email,Arrival,Departure,Room,Adults,Children,Status,Agent,Agent Email..." style="min-height:120px; font-family:monospace; font-size:12px; width:100%; border:1px solid var(--border-light); border-radius:var(--radius-sm); padding:10px;"></textarea>
+          <label class="field-label">Raw Preview / Paste CSV or Excel Text</label>
+          <textarea id="nb_csv_textarea" oninput="window.KishindoApp.handleNightsBridgeTextInput()" placeholder="Upload an .xlsx file above, or paste NightsBridge columns (Booking Number, Customer Number, Guest Name, Email, Arrival, Departure, Room, Adults, Children, Status, Agent...)" style="min-height:110px; font-family:monospace; font-size:12px; width:100%; border:1px solid var(--border-light); border-radius:var(--radius-sm); padding:10px;"></textarea>
         </div>
 
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">

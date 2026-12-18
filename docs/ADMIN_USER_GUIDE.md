@@ -86,23 +86,29 @@ Click **Remove** next to the user row. You cannot remove your own active account
 
 ---
 
-## 5. NightsBridge Bulk Import
+## 5. NightsBridge Bulk Import (Direct `.xlsx` & `.csv`)
 
-The importer processes CSV reports exported directly from NightsBridge PMS.
+The importer natively processes **raw `.xlsx` / `.xls` workbooks exported directly from NightsBridge PMS** (no CSV conversion required), as well as comma-, semicolon-, or tab-delimited CSV data.
 
 ### How to Import
-1. In the dashboard top bar, click **📥 Import NightsBridge**.
-2. Click the dropzone to select your CSV file, or paste the raw CSV text directly into the text area.
-3. Click **Import Bookings**.
+1. In the dashboard top bar, click **📥 Import NightsBridge (.xlsx / .csv)**.
+2. Click the dropzone to select your **NightsBridge `.xlsx` report** directly (or upload/paste CSV).
+3. Review the **Detected Spreadsheet Columns** preview showing which exact columns mapped to Booking ID (NBID), Customer/Client Number, Guest Name, Dates, Room, and Pax.
+4. Click **Import Bookings**.
 
 ### Intelligent Parser Rules & Safeguards
-- **Booking ID Priority:** Prioritizes actual `Booking Number` / `Booking ID` / `NBID` columns and ignores `Agent Ref`, `Property Ref`, or `Invoice No`.
+- **Banner & Title Row Scanning:** Automatically scans past NightsBridge title/date banner rows to locate the true column header row, and skips summary/total footer rows cleanly.
+- **Booking ID Priority (No Random IDs):** Prioritizes actual `Booking Number` / `Booking No` / `Booking ID` / `NBID` columns and ignores `Agent Ref`, `Property Ref`, or `Invoice No`. Rows without a real booking ID are never assigned fake random numbers.
+- **Guest Name Extraction:** Captures full guest name columns (`Guest Name`, `Client`, `Customer`, `Booked By`) as well as split **`Title` + `First Name` + `Surname`** columns.
 - **Customer / Client Number:** Recognizes `Customer Number`, `Client Number`, `Customer No`, `Client No`, `Customer ID`, `Client ID`, and `Guest Number` — captured alongside NBID, shown on booking cards & details, and exported in Excel/CSV.
-- **Accurate Date Detection:** Excludes monetary columns (`Deposit`, `Total Amount`, `Paid to Date`) so payment figures are never parsed as checkout dates.
+- **Accurate Excel & Date Detection:** Converts native Excel date cells directly and excludes monetary columns (`Deposit`, `Total Amount`, `Paid to Date`) so payment figures are never parsed as checkout dates.
 - **Children Included in Pax:** Sums `Adults + Children` automatically to capture the true total party size.
 - **Multi-Room Deduplication:**
   - Multi-room bookings with the same NBID across multiple rows (e.g. Row 1: Ussuri, Row 2: Tibo) merge into a single reservation with multiple suites.
   - Exact duplicate rows (same NBID and same room) are skipped safely.
+
+### Resetting Test Bookings Before Live Go-Live
+- **Clear All Bookings (Admin Only):** Use the red **🗑️ Clear All Bookings** button in the top action bar to clear test/staging reservations and guest responses before importing live NightsBridge data (preserves team user accounts).
 
 ### Exact Importable NightsBridge CSV Columns
 - **Booking ID (NBID):** `Booking Number`, `Booking No`, `Booking ID`, `NB Booking ID`, `NightsBridge Booking ID`, `NBID`, `BBID`, `Reservation No`, `Ref`
