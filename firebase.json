@@ -9,6 +9,18 @@
     ],
     "rewrites": [
       {
+        "source": "/admin",
+        "destination": "/admin.html"
+      },
+      {
+        "source": "/administrator",
+        "destination": "/administrator.html"
+      },
+      {
+        "source": "/staff",
+        "destination": "/staff.html"
+      },
+      {
         "source": "**",
         "destination": "/index.html"
       }
