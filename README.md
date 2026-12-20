@@ -39,7 +39,7 @@ No command line, no Git required, and zero hosting costs.
 
 1. Sign up / Log in to [Firebase Console](https://console.firebase.google.com).
 2. Click **Create a project** → Name: `kishindo-reserve`.
-3. In the project dashboard, click **Build** → **Firestore Database** → **Create database** (Start in Test mode or production mode).
+3. In the project dashboard, click **Build** → **Firestore Database** → **Create database** in production mode. Do not leave a public database in Test mode.
 4. Click **Project Settings** (gear icon) → **Add App** (select Web `</>`).
 5. Copy the configuration object and paste it into `firebase-config.js`.
 6. To deploy via terminal:
@@ -53,10 +53,21 @@ No command line, no Git required, and zero hosting costs.
 
 ---
 
-## 🔑 Default Access Details
+## 🔑 Access Details
 
 - **Guest Access**:
   - Enter the suite PIN supplied by Reservations in `####-###` format (first 4 booking-ID digits, hyphen, and 3 random digits).
 - **Lodge Staff Access**:
-  - Switch tab to **Lodge Anchor**
-  - Staff PIN: `1234`
+  - Sign in with an account created in Firebase Authentication and assigned an `admin` or `anchor` role.
+  - No shared production password or staff PIN is configured. Local demo sign-in is restricted to localhost.
+
+## GitHub Live Deployment
+
+Every push to `main` triggers deployment to Firebase Hosting and Cloudflare Pages. Add these repository Actions secrets under **Settings → Secrets and variables → Actions**:
+
+- `FIREBASE_WEB_CONFIG_JSON`: the Firebase web app configuration object as JSON.
+- `FIREBASE_SERVICE_ACCOUNT`: a Firebase service-account JSON with Hosting deploy permissions.
+- `CLOUDFLARE_API_TOKEN`: a Cloudflare API token with Pages project deployment permissions.
+- `CLOUDFLARE_ACCOUNT_ID`: the Cloudflare account ID that owns the `kishindo-guests` Pages project.
+
+The workflow fails explicitly when required settings are missing. Never paste deployment credentials into chat or commit them to the repository.

@@ -41,6 +41,11 @@
 
   const DEFAULT_STAFF_PIN = '9999';
 
+  function isLocalDevelopment() {
+    const hostname = window.location.hostname.toLowerCase();
+    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' || hostname === '[::1]' || hostname.endsWith('.localhost');
+  }
+
   function getBookingPinPrefix(nbid) {
     return String(nbid ?? '').replace(/\D/g, '').slice(0, 4).padStart(4, '0');
   }
@@ -57,6 +62,8 @@
 
   // ── 2. Data Store (Firebase Firestore with LocalStorage Fallback) ──
   const DataStore = {
+    isLocalDevelopment,
+
     isFirebaseConfigured() {
       const cfg = window.KISHINDO_FIREBASE_CONFIG;
       return cfg && cfg.apiKey && !cfg.apiKey.includes('REPLACE_WITH');
@@ -245,19 +252,25 @@
         try {
           const snapshot = await this.db.collection('staff_users').get();
           const list = [];
-          snapshot.forEach(doc => list.push(doc.data()));
+          snapshot.forEach(doc => {
+            const user = doc.data();
+            delete user.password;
+            list.push(user);
+          });
           if (list.length) return list;
         } catch(e) { console.warn('Firestore read staff_users error:', e); }
       }
+      if (!this.isLocalDevelopment()) return [];
+
       const raw = localStorage.getItem('kishindo_staff_users');
       if (raw) {
         try { return JSON.parse(raw); } catch(e){}
       }
-      // Seed default accounts for quick setup
+      // Seed demo accounts only for local development.
       const defaultUsers = [
-        { name: 'Reservations Team', email: 'reservations@kishindowild.com', role: 'admin', password: 'Kishindo@2026', createdAt: '2026-01-01T00:00:00.000Z' },
-        { name: 'Admin Backup', email: 'admin@kishindo.com', role: 'admin', password: 'Kishindo@2026', createdAt: '2026-01-01T00:00:00.000Z' },
-        { name: 'Duty Anchor', email: 'anchor@kishindo.com', role: 'anchor', password: 'Kishindo@2026', createdAt: '2026-01-01T00:00:00.000Z' }
+        { name: 'Reservations Team', email: 'reservations@kishindowild.com', role: 'admin', password: 'local-demo-only', createdAt: '2026-01-01T00:00:00.000Z' },
+        { name: 'Admin Backup', email: 'admin@kishindo.com', role: 'admin', password: 'local-demo-only', createdAt: '2026-01-01T00:00:00.000Z' },
+        { name: 'Duty Anchor', email: 'anchor@kishindo.com', role: 'anchor', password: 'local-demo-only', createdAt: '2026-01-01T00:00:00.000Z' }
       ];
       localStorage.setItem('kishindo_staff_users', JSON.stringify(defaultUsers));
       return defaultUsers;
@@ -265,7 +278,8 @@
 
     async saveStaffUser(user) {
       const email = user.email.toLowerCase();
-      const record = { ...user, email, updatedAt: new Date().toISOString() };
+      const { password, ...staffRecord } = user;
+      const record = { ...staffRecord, email, updatedAt: new Date().toISOString() };
       if (this.db) {
         try {
           await this.db.collection('staff_users').doc(email).set(record);
@@ -273,7 +287,8 @@
       }
       const all = await this.getStaffUsers();
       const idx = all.findIndex(u => u.email.toLowerCase() === email);
-      if (idx !== -1) all[idx] = record; else all.push(record);
+      const localRecord = this.isLocalDevelopment() && password ? { ...record, password } : record;
+      if (idx !== -1) all[idx] = localRecord; else all.push(localRecord);
       localStorage.setItem('kishindo_staff_users', JSON.stringify(all));
       return record;
     },
@@ -295,7 +310,11 @@
       if (this.db) {
         try {
           const doc = await this.db.collection('staff_users').doc(normalized).get();
-          if (doc.exists) return doc.data();
+          if (doc.exists) {
+            const user = doc.data();
+            delete user.password;
+            return user;
+          }
         } catch(e) { console.warn('Firestore read staff_user error:', e); }
       }
       const all = await this.getStaffUsers();
@@ -430,8 +449,13 @@
     const errorEl = document.getElementById('staffPinError');
     errorEl.style.display = 'none';
 
+    if (!DataStore.isLocalDevelopment()) {
+      showError(errorEl, 'Staff PIN sign-in is disabled. Use your Firebase staff account.');
+      return;
+    }
+
     const savedStaffPin = localStorage.getItem('kishindo_staff_pin') || DEFAULT_STAFF_PIN;
-    if (pin === savedStaffPin || pin === '9999' || pin === '1234') {
+    if (pin === savedStaffPin) {
       await loadStaffDashboard();
       showScreen('staffDashboardScreen');
       const logoutBtn = document.getElementById('headerLogoutBtn');
@@ -1353,6 +1377,11 @@ https://kishindowild.com/`;
 
   // ── 10. DOM Wireup ──
   document.addEventListener('DOMContentLoaded', () => {
+    if (document.getElementById('staffAuthScreen') && !DataStore.isLocalDevelopment() && !DataStore.isFirebaseConfigured()) {
+      window.location.replace('index.html');
+      return;
+    }
+
     DataStore.init();
 
     // Setup PIN box auto-tabbing
@@ -3223,72 +3252,51 @@ https://kishindowild.com/`;
         return;
       }
 
-      let role = 'anchor';
-      let displayName = email;
+      let role;
+      let displayName;
+      const localDevelopment = DataStore.isLocalDevelopment();
+      const firebaseAvailable = DataStore.isFirebaseConfigured() && window.firebase;
 
-      if (DataStore.isFirebaseConfigured() && window.firebase) {
+      if (firebaseAvailable) {
         try {
           const cred = await firebase.auth().signInWithEmailAndPassword(email, pw);
           const tokenResult = await cred.user.getIdTokenResult();
           displayName = cred.user.displayName || email;
-          
-          if (tokenResult.claims && tokenResult.claims.role) {
-            role = tokenResult.claims.role;
-          } else {
-            const userRec = await DataStore.getStaffUser(email);
-            if (userRec && userRec.role) {
-              role = userRec.role;
-            } else if (email.toLowerCase() === 'reservations@kishindowild.com' || email.toLowerCase().startsWith('admin@')) {
-              role = 'admin';
-            } else {
-              role = 'anchor';
-            }
+
+          const userRec = await DataStore.getStaffUser(email);
+          role = tokenResult.claims?.role || userRec?.role;
+          if (!['admin', 'anchor'].includes(role)) {
+            await firebase.auth().signOut();
+            if (errEl) errEl.textContent = 'This account has not been granted staff access.';
+            return;
           }
         } catch (e) {
-          // If Firebase Auth failed, check if offline fallback user matches
+          if (!localDevelopment) {
+            if (errEl) errEl.textContent = e.message || 'Login failed. Please check your staff credentials.';
+            return;
+          }
+
           const localUsers = await DataStore.getStaffUsers();
           const match = localUsers.find(u => u.email.toLowerCase() === email.toLowerCase());
-          if (match) {
-            if (match.password && pw !== match.password) {
-              if (errEl) errEl.textContent = 'Incorrect password. Please try again or click Forgot password?.';
-              return;
-            }
-            role = match.role || 'anchor';
-            displayName = match.name || email;
-          } else if (email.toLowerCase() === 'reservations@kishindowild.com' || email.toLowerCase().startsWith('admin@')) {
-            if (pw !== 'Kishindo@2026') {
-              if (errEl) errEl.textContent = 'Incorrect password. Please try again or click Forgot password?.';
-              return;
-            }
-            role = 'admin';
-            displayName = 'Reservations Team';
-          } else {
-            if (errEl) errEl.textContent = e.message || 'Login failed. Please check credentials.';
+          if (!match || (match.password && pw !== match.password)) {
+            if (errEl) errEl.textContent = 'Local demo sign-in failed. Check the email and local demo password.';
             return;
           }
+          role = match.role;
+          displayName = match.name || email;
         }
-      } else {
-        // Offline / Local demo mode fallback
+      } else if (localDevelopment) {
         const localUsers = await DataStore.getStaffUsers();
         const match = localUsers.find(u => u.email.toLowerCase() === email.toLowerCase());
-        if (match) {
-          if (match.password && pw !== match.password) {
-            if (errEl) errEl.textContent = 'Incorrect password. Please try again or click Forgot password?.';
-            return;
-          }
-          role = match.role || 'anchor';
-          displayName = match.name || email;
-        } else if (email.toLowerCase() === 'reservations@kishindowild.com' || email.toLowerCase().startsWith('admin@')) {
-          if (pw !== 'Kishindo@2026') {
-            if (errEl) errEl.textContent = 'Incorrect password. Please try again or click Forgot password?.';
-            return;
-          }
-          role = 'admin';
-          displayName = 'Reservations Team';
-        } else {
-          if (errEl) errEl.textContent = 'Account not recognized. Ask an Admin to add your email under Manage Team.';
+        if (!match || (match.password && pw !== match.password)) {
+          if (errEl) errEl.textContent = 'Local demo sign-in failed. Check the email and local demo password.';
           return;
         }
+        role = match.role;
+        displayName = match.name || email;
+      } else {
+        if (errEl) errEl.textContent = 'Staff sign-in is unavailable until Firebase Authentication is configured.';
+        return;
       }
 
       window.KishindoApp.currentStaffRole = role;
@@ -3322,17 +3330,17 @@ https://kishindowild.com/`;
       const email = prompt("Enter your staff email address to receive a password reset link:", currentVal || "reservations@kishindowild.com");
       if (!email) return;
 
-      if (DataStore.isFirebaseConfigured() && window.firebase && firebase.auth) {
-        try {
-          await firebase.auth().sendPasswordResetEmail(email.trim());
-          alert(`A password reset link has been dispatched to ${email.trim()}.\nPlease check your inbox and follow the instructions to set your new password.`);
-          return;
-        } catch (err) {
-          console.warn("[Kishindo] Firebase password reset note:", err.message);
-        }
+      if (!DataStore.isFirebaseConfigured() || !window.firebase || !firebase.auth) {
+        alert('Password reset is unavailable until Firebase Authentication is configured.');
+        return;
       }
 
-      alert(`Password Reset for ${email.trim()}:\n\nIf this is the primary administrator account (reservations@kishindowild.com), your default password is:\nKishindo@2026\n\nOnce signed in, you can update credentials under "👥 Manage Team" anytime.`);
+      try {
+        await firebase.auth().sendPasswordResetEmail(email.trim());
+        alert(`A password reset link has been dispatched to ${email.trim()}.\nPlease check your inbox and follow the instructions to set your new password.`);
+      } catch (err) {
+        alert(`Could not send the password reset email: ${err.message}`);
+      }
     },
 
     async submitNewBooking() {
