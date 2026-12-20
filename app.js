@@ -355,7 +355,9 @@
 
   // ── 5. PIN Authentication ──
   async function handleGuestLogin() {
-    const pin = getPinValue('guestPinForm');
+    const bookingId = document.getElementById('guestPinBookingId')?.value.trim() || '';
+    const pinCode = document.getElementById('guestPinCode')?.value.trim() || '';
+    const pin = pinCode ? `${bookingId}-${pinCode}` : bookingId;
     const errorEl = document.getElementById('guestPinError');
     errorEl.style.display = 'none';
 
@@ -472,9 +474,11 @@
     return Array.from(boxes).map(b => b.value.trim()).join('');
   }
 
-  function formatGuestPinInput(input) {
-    const digits = String(input.value || '').replace(/\D/g, '').slice(0, 7);
-    input.value = digits.length > 4 ? `${digits.slice(0, 4)}-${digits.slice(4)}` : digits;
+  function formatGuestPinInput(input, maxLength, nextInputId) {
+    input.value = String(input.value || '').replace(/\D/g, '').slice(0, maxLength);
+    if (nextInputId && input.value.length === maxLength) {
+      document.getElementById(nextInputId)?.focus();
+    }
   }
 
   function getSuiteGuestCount(booking, suiteName) {

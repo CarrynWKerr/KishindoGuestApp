@@ -321,14 +321,35 @@ h1, h2, h3, h4 {
   letter-spacing: 0.08em;
 }
 
-.pin-password {
+.suite-pin-inputs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin: 4px 0 20px;
-  padding: 14px 18px !important;
-  border-radius: var(--radius-lg) !important;
-  font-size: 24px !important;
+}
+
+.suite-pin-inputs input {
+  min-width: 0;
+  padding: 14px 8px;
+  font-size: 24px;
   font-weight: 600;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.16em;
   text-align: center;
+}
+
+#guestPinBookingId {
+  flex: 4;
+}
+
+#guestPinCode {
+  flex: 3;
+}
+
+.suite-pin-separator {
+  color: var(--charcoal-black);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1;
 }
 
 .pin-box {

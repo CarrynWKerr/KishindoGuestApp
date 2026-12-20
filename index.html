@@ -64,8 +64,12 @@
             Enter the PIN from Reservations: the first 4 digits are your booking ID, followed by a hyphen and a randomly generated 3-digit code.
           </p>
           <form id="guestPinForm" class="guest-pin-form" autocomplete="on" onsubmit="event.preventDefault(); window.KishindoApp.handleGuestLogin();">
-            <label class="field-label" for="guestPin">Suite PIN</label>
-            <input type="password" id="guestPin" name="password" class="pin-password" inputmode="numeric" pattern="[0-9]{4}-[0-9]{3}|[0-9]{4}" maxlength="8" placeholder="1234-567" oninput="window.KishindoApp.formatGuestPinInput(this)" aria-describedby="guestPinHint" required autocomplete="current-password" autofocus>
+            <label class="field-label" for="guestPinBookingId">Suite PIN</label>
+            <div class="suite-pin-inputs" role="group" aria-label="Suite PIN">
+              <input type="text" id="guestPinBookingId" name="username" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="1234" oninput="window.KishindoApp.formatGuestPinInput(this, 4, 'guestPinCode')" aria-label="Four-digit booking ID" aria-describedby="guestPinHint" required autocomplete="username" autofocus>
+              <span class="suite-pin-separator" aria-hidden="true">-</span>
+              <input type="text" id="guestPinCode" name="password" inputmode="numeric" pattern="[0-9]{3}" maxlength="3" placeholder="567" oninput="window.KishindoApp.formatGuestPinInput(this, 3)" aria-label="Three-digit PIN code" aria-describedby="guestPinHint" autocomplete="current-password">
+            </div>
             <p id="guestPinHint" style="font-size:12px; color:var(--charcoal-muted); margin:-10px 0 20px;">Format: booking ID (4 digits) — 3-digit code</p>
             <div id="guestPinError" class="error-banner"></div>
             <button type="submit" class="btn btn-ochre btn-full">Unlock My Pre-Arrival Form</button>
