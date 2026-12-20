@@ -41,6 +41,20 @@
 
   const DEFAULT_STAFF_PIN = '9999';
 
+  function getBookingPinPrefix(nbid) {
+    return String(nbid ?? '').replace(/\D/g, '').slice(0, 4).padStart(4, '0');
+  }
+
+  function isValidSuitePin(pin, nbid) {
+    return new RegExp(`^${getBookingPinPrefix(nbid)}-\\d{3}$`).test(String(pin || '').trim());
+  }
+
+  function generatePin(nbid) {
+    const bookingPart = getBookingPinPrefix(nbid);
+    const randomPart = String(Math.floor(100 + Math.random() * 900));
+    return `${bookingPart}-${randomPart}`;
+  }
+
   // ── 2. Data Store (Firebase Firestore with LocalStorage Fallback) ──
   const DataStore = {
     isFirebaseConfigured() {
@@ -322,12 +336,12 @@
 
   // ── 5. PIN Authentication ──
   async function handleGuestLogin() {
-    const pin = getPinValue('guestPinInputs');
+    const pin = getPinValue('guestPinForm');
     const errorEl = document.getElementById('guestPinError');
     errorEl.style.display = 'none';
 
-    if (pin.length !== 4) {
-      showError(errorEl, 'Please enter your 4-digit suite access PIN.');
+    if (!/^(?:\d{4}-\d{3}|\d{4})$/.test(pin)) {
+      showError(errorEl, 'Enter your suite PIN as 4 booking-ID digits, a hyphen, and 3 digits (for example, 1234-567).');
       return;
     }
 
@@ -341,7 +355,11 @@
     for (const b of bookings) {
       if (b.suites) {
         for (const s of b.suites) {
-          if (String(s.pin).trim() === pin) {
+          const storedPin = String(s.pin || '').trim();
+          const matchesFormattedPin = /^\d{4}-\d{3}$/.test(pin) &&
+            /^\d{7}$/.test(storedPin.replace(/\D/g, '')) &&
+            storedPin.replace(/\D/g, '') === pin.replace(/\D/g, '');
+          if (storedPin === pin || matchesFormattedPin) {
             found = { booking: b, suite: s.name, bedConfig: s.bedConfig, nbid: b.nbid };
             break;
           }
@@ -380,6 +398,26 @@
       CheckOutDate: found.booking.checkOut,
       RoomConfiguration: found.bedConfig || 'King Bed'
     };
+    const suiteGuestCount = getSuiteGuestCount(found.booking, found.suite);
+    const savedGuestCount = [1, 2, 3, 4].reduce(
+      (count, guestNum) => State.formData[`Guest${guestNum}FullName`] || State.formData[`HasGuest${guestNum}`] === 'Yes' ? guestNum : count,
+      1
+    );
+    const activeGuestCount = Math.max(suiteGuestCount, savedGuestCount);
+    let previousGuestEnabled = true;
+    for (let guestNum = 2; guestNum <= Math.min(4, activeGuestCount); guestNum++) {
+      const field = `HasGuest${guestNum}`;
+      const hasGuestData = Boolean(State.formData[`Guest${guestNum}FullName`]);
+      const shouldEnable = previousGuestEnabled && (
+        hasGuestData || State.formData[field] === 'Yes' ||
+        (State.formData[field] !== 'No' && guestNum <= activeGuestCount)
+      );
+      State.formData[field] = shouldEnable ? 'Yes' : 'No';
+      previousGuestEnabled = shouldEnable;
+    }
+    for (let guestNum = Math.min(4, activeGuestCount) + 1; guestNum <= 4; guestNum++) {
+      State.formData[`HasGuest${guestNum}`] = 'No';
+    }
 
     renderGuestWelcome(found);
     showScreen('guestWelcomeScreen');
@@ -404,8 +442,28 @@
   }
 
   function getPinValue(containerId) {
+    const pinInput = document.querySelector(`#${containerId} input.pin-password`);
+    if (pinInput) return pinInput.value.trim();
     const boxes = document.querySelectorAll(`#${containerId} .pin-box`);
     return Array.from(boxes).map(b => b.value.trim()).join('');
+  }
+
+  function formatGuestPinInput(input) {
+    const digits = String(input.value || '').replace(/\D/g, '').slice(0, 7);
+    input.value = digits.length > 4 ? `${digits.slice(0, 4)}-${digits.slice(4)}` : digits;
+  }
+
+  function getSuiteGuestCount(booking, suiteName) {
+    const suites = booking.suites || [];
+    const suiteIndex = suites.findIndex(suite => suite.name === suiteName);
+    const suiteCount = Number(suites[suiteIndex]?.guestCount);
+    if (Number.isFinite(suiteCount) && suiteCount > 0) return Math.ceil(suiteCount);
+
+    const bookingCount = Number(booking.guestCount);
+    if (!Number.isFinite(bookingCount) || bookingCount <= 0 || !suites.length) return 1;
+    const baseCount = Math.floor(bookingCount / suites.length);
+    const remainder = bookingCount % suites.length;
+    return Math.max(1, baseCount + (suiteIndex < remainder ? 1 : 0));
   }
 
   function showError(el, msg) {
@@ -530,8 +588,9 @@
     for (let i = 1; i <= 4; i++) {
       const inp = document.querySelector(`input[name="Guest${i}FullName"]`);
       const val = (inp ? inp.value.trim() : "") || State.formData[`Guest${i}FullName`] || "";
-      const displayName = val || (i === 1 ? "Guest 1" : `Guest ${i}`);
-      const possessive = val ? (val.endsWith("s") ? `${val}'` : `${val}'s`) : (i === 1 ? "Guest 1's" : `Guest ${i}'s`);
+      const guestType = State.formData[`Guest${i}Type`];
+      const displayName = val || (guestType ? `${guestType} Guest ${i}` : (i === 1 ? "Guest 1" : `Guest ${i}`));
+      const possessive = val ? (val.endsWith("s") ? `${val}'` : `${val}'s`) : `${displayName}'s`;
 
       // 1. Visited before question
       const visitedLbl = document.getElementById(`lbl_Guest${i}VisitedBefore`);
@@ -539,7 +598,7 @@
         if (i === 1) {
           visitedLbl.textContent = val ? `Has ${val} visited Kishindo before?` : "Have you visited Kishindo before?";
         } else {
-          visitedLbl.textContent = val ? `Has ${val} visited Kishindo before?` : `Has Guest ${i} visited Kishindo before?`;
+          visitedLbl.textContent = val ? `Has ${val} visited Kishindo before?` : `Has ${displayName} visited Kishindo before?`;
         }
       }
 
@@ -558,11 +617,11 @@
       // 4. Section 7: Dietary labels
       const dietTitle = document.getElementById(`lbl_dietTitle${i}`);
       if (dietTitle) {
-        dietTitle.textContent = val ? `${possessive} Dietary Requirements` : (i === 1 ? "Dietary Requirements" : `Guest ${i} Dietary Requirements`);
+        dietTitle.textContent = val || guestType ? `${possessive} Dietary Requirements` : (i === 1 ? "Dietary Requirements" : `Guest ${i} Dietary Requirements`);
       }
       const dietQuestion = document.getElementById(`lbl_Guest${i}HasDiet`);
       if (dietQuestion) {
-        dietQuestion.textContent = val ? `Does ${val} have any dietary requirements or food allergies?` : (i === 1 ? "Do you have any dietary requirements or food allergies?" : `Does Guest ${i} have any dietary requirements or food allergies?`);
+        dietQuestion.textContent = val || guestType ? `Does ${displayName} have any dietary requirements or food allergies?` : (i === 1 ? "Do you have any dietary requirements or food allergies?" : `Does Guest ${i} have any dietary requirements or food allergies?`);
       }
       const dietReq = document.getElementById(`lbl_Guest${i}DietaryRequirements`);
       if (dietReq) {
@@ -572,11 +631,11 @@
       // 5. Section 8: Medical labels
       const medTitle = document.getElementById(`lbl_medTitle${i}`);
       if (medTitle) {
-        medTitle.textContent = val ? `${possessive} Medical Safety` : (i === 1 ? "Medical Safety" : `Guest ${i} Medical Safety`);
+        medTitle.textContent = val || guestType ? `${possessive} Medical Safety` : (i === 1 ? "Medical Safety" : `Guest ${i} Medical Safety`);
       }
       const medQuestion = document.getElementById(`lbl_Guest${i}HasMed`);
       if (medQuestion) {
-        medQuestion.textContent = val ? `Does ${val} have any medical conditions, allergies, or mobility requirements?` : (i === 1 ? "Do you have any medical conditions, asthma, severe allergies, or mobility requirements?" : `Does Guest ${i} have any medical conditions, allergies, or mobility requirements?`);
+        medQuestion.textContent = val || guestType ? `Does ${displayName} have any medical conditions, allergies, or mobility requirements?` : (i === 1 ? "Do you have any medical conditions, asthma, severe allergies, or mobility requirements?" : `Does Guest ${i} have any medical conditions, allergies, or mobility requirements?`);
       }
       const medReq = document.getElementById(`lbl_Guest${i}MedicalConditions`);
       if (medReq) {
@@ -586,7 +645,7 @@
       // 6. Section 3 guest header
       const headerTitle = document.getElementById(`guest${i}HeaderTitle`);
       if (headerTitle) {
-        headerTitle.textContent = val ? val : (i === 1 ? "Guest Details" : `Guest ${i}`);
+        headerTitle.textContent = val || guestType ? displayName : (i === 1 ? "Guest Details" : `Guest ${i}`);
       }
     }
   }
@@ -594,6 +653,8 @@
   function syncGuestFieldsVisibility() {
     const count = getActiveGuestCount();
     [2, 3, 4].forEach(i => {
+      const guestBlock = document.getElementById(`guestBlock${i}`);
+      if (guestBlock) guestBlock.style.display = i <= count ? "block" : "none";
       const show = i <= count;
       const dob = document.getElementById("dobGroup" + i);
       if (dob) dob.style.display = show ? "block" : "none";
@@ -722,16 +783,20 @@
     const data = State.formData;
     for (const [key, val] of Object.entries(data)) {
       if (!val) continue;
-      const inp = document.querySelector(`[name="${key}"]`);
-      if (inp && (inp.tagName === 'INPUT' || inp.tagName === 'TEXTAREA')) {
-        inp.value = val;
+      const radios = document.querySelectorAll(`input[type="radio"][name="${key}"]`);
+      if (radios.length) {
+        radios.forEach(radioOption => {
+          radioOption.checked = false;
+          radioOption.closest('.option-card')?.classList.remove('selected');
+        });
       }
-      // Radio
-      const radio = document.querySelector(`input[type="radio"][name="${key}"][value="${val}"]`);
+      const radio = Array.from(radios).find(option => option.value === String(val));
       if (radio) {
         radio.checked = true;
         radio.closest('.option-card')?.classList.add('selected');
       }
+      if (radios.length) continue;
+
       // Checkboxes
       if (Array.isArray(val)) {
         val.forEach(v => {
@@ -741,6 +806,12 @@
             cb.closest('.option-card')?.classList.add('selected');
           }
         });
+        continue;
+      }
+
+      const inp = document.querySelector(`[name="${key}"]`);
+      if (inp && (inp.tagName === 'TEXTAREA' || (inp.tagName === 'INPUT' && !['radio', 'checkbox'].includes(inp.type)))) {
+        inp.value = val;
       }
     }
   }
@@ -749,8 +820,22 @@
     saveCurrentStepFields();
     if (State.activeSession) {
       await DataStore.saveResponse(State.activeSession.nbid, State.activeSession.suite, State.formData, true);
-    }
-    showScreen('guestCompleteScreen');
+try {
+  await fetch('https://your-email-api-endpoint/sendNotification', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      bookingNBID: State.activeSession.nbid,
+      suite: State.activeSession.suite,
+      guestData: State.formData,
+      notifyEmail: 'reservations@kishindowild.com'
+    })
+  });
+} catch (e) {
+  console.warn('Notification email failed:', e);
+}
+}
+showScreen('guestCompleteScreen');
   }
 
   // ── 8. Staff Dashboard ──
@@ -1062,13 +1147,14 @@ https://kishindowild.com/`;
 
       [1, 2, 3, 4].forEach(i => {
         const name = resp[`Guest${i}FullName`];
+        const guestType = resp[`Guest${i}Type`];
         const nat = resp[`Guest${i}Nationality`];
         const dob = resp[`Guest${i}DOB`];
         const diet = resp[`Guest${i}DietaryRequirements`];
         const med = resp[`Guest${i}MedicalConditions`];
-        if (name || nat) {
+        if (name || guestType || nat) {
           const meta = [nat, dob ? `DOB: ${dob}` : ''].filter(Boolean).join(' · ');
-          guestChips.push(`Guest ${i}: ${name || 'TBC'}${meta ? ` (${meta})` : ''}`);
+          guestChips.push(`${guestType ? `${guestType} ` : ''}Guest ${i}: ${name || 'TBC'}${meta ? ` (${meta})` : ''}`);
         }
         if (diet && diet !== 'None') dietList.push(`${name || `Guest ${i}`}: ${diet}`);
         if (med && med !== 'None') medList.push(`${name || `Guest ${i}`}: ${med}`);
@@ -1114,6 +1200,7 @@ https://kishindowild.com/`;
         'Suite_PIN',
         'Bed_Configuration',
         'Guest_Number',
+        'Guest_Type',
         'Guest_Full_Name',
         'Guest_DOB',
         'Guest_Nationality',
@@ -1145,7 +1232,8 @@ https://kishindowild.com/`;
         let guestCountFound = 0;
         for (let i = 1; i <= 4; i++) {
           const gName = resp[`Guest${i}FullName`];
-          if (gName || (i === 1 && s.status === 'Complete')) {
+          const guestType = resp[`Guest${i}Type`];
+          if (gName || guestType || (i === 1 && s.status === 'Complete')) {
             guestCountFound++;
             rows.push([
               b.nbid,
@@ -1161,6 +1249,7 @@ https://kishindowild.com/`;
               s.pin,
               s.bedConfig,
               `Guest ${i}`,
+              guestType || '',
               gName || 'Pending Submission',
               resp[`Guest${i}DOB`] || '',
               resp[`Guest${i}Nationality`] || '',
@@ -1201,6 +1290,7 @@ https://kishindowild.com/`;
             s.pin,
             s.bedConfig,
             'Guest 1',
+            '',
             'Pending Submission',
             '', '', '', '', 'None declared', 'None declared',
             '', '', '', '', '', '', '', '', '', '', '', '',
@@ -1354,7 +1444,7 @@ https://kishindowild.com/`;
 
     // Headers for guest sheets
     const guestHeaders = [
-      "NBID", "Booking Stage", "Suite Name", "Bed Configuration", "Guest Designation", "Full Name",
+      "NBID", "Booking Stage", "Suite Name", "Bed Configuration", "Guest Designation", "Guest Type", "Full Name",
       "Date of Birth", "Nationality", "Visited Before", "Previous Visit Year",
       "Dietary Requirements", "Medical Conditions / Allergies",
       "Check-In Date", "Check-Out Date", "Nights", "Lead Contact", "Guest Contact Numbers",
@@ -1368,13 +1458,15 @@ https://kishindowild.com/`;
         for (const s of (b.suites || [])) {
           const resp = await DataStore.getResponse(b.nbid, s.name) || {};
           const name = resp[`Guest${guestIdx}FullName`];
-          if (name || (guestIdx === 1 && s.status === "Complete")) {
+          const guestType = resp[`Guest${guestIdx}Type`];
+          if (name || guestType || (guestIdx === 1 && s.status === "Complete")) {
             gRows.push([
               b.nbid,
               b.stage || "Provisional",
               s.name,
               s.bedConfig,
               `Guest ${guestIdx}`,
+              guestType || "",
               name || "Pending Submission",
               resp[`Guest${guestIdx}DOB`] || "",
               resp[`Guest${guestIdx}Nationality`] || "",
@@ -1405,7 +1497,7 @@ https://kishindowild.com/`;
       [
         "NBID", "Booking Stage", "Booking Type", "Lead Contact Name", "Contact Email",
         "Check-In Date", "Check-Out Date", "Nights", "Suite Name", "Suite PIN", "Bed Setup",
-        "Guest Number", "Guest Full Name", "Guest DOB", "Guest Nationality",
+        "Guest Number", "Guest Type", "Guest Full Name", "Guest DOB", "Guest Nationality",
         "Visited Before", "Visit Year", "Dietary Requirements", "Medical Conditions / Allergies",
         "Reasons For Stay", "Special Occasions", "Transport Method", "Check-In Time",
         "Guest Contact Numbers", "Emergency Contact", "Travel Insurance", "Additional Notes", "Form Status"
@@ -1418,12 +1510,13 @@ https://kishindowild.com/`;
         let count = 0;
         for (let i = 1; i <= 4; i++) {
           const gName = resp[`Guest${i}FullName`];
-          if (gName || (i === 1 && s.status === "Complete")) {
+          const guestType = resp[`Guest${i}Type`];
+          if (gName || guestType || (i === 1 && s.status === "Complete")) {
             count++;
             consolidatedRows.push([
               b.nbid, b.stage || "Provisional", b.bookingType, b.contactName, b.contactEmail,
               b.checkIn, b.checkOut, b.nights, s.name, s.pin, s.bedConfig,
-              `Guest ${i}`, gName || "Pending Submission", resp[`Guest${i}DOB`] || "", resp[`Guest${i}Nationality`] || "",
+              `Guest ${i}`, guestType || "", gName || "Pending Submission", resp[`Guest${i}DOB`] || "", resp[`Guest${i}Nationality`] || "",
               resp[`Guest${i}VisitedBefore`] || "", resp[`Guest${i}VisitYear`] || "",
               resp.HasDietaryPreferences === "Yes" ? (resp[`Guest${i}DietaryRequirements`] || "None") : "None declared",
               resp.HasMedicalConditions === "Yes" ? (resp[`Guest${i}MedicalConditions`] || "None") : "None declared",
@@ -1439,7 +1532,7 @@ https://kishindowild.com/`;
           consolidatedRows.push([
             b.nbid, b.stage || "Provisional", b.bookingType, b.contactName, b.contactEmail,
             b.checkIn, b.checkOut, b.nights, s.name, s.pin, s.bedConfig,
-            "Guest 1", "Pending Submission", "", "", "", "", "None declared", "None declared",
+            "Guest 1", "", "Pending Submission", "", "", "", "", "None declared", "None declared",
             "", "", "", "", "", "", "", "", s.status
           ]);
         }
@@ -1484,7 +1577,7 @@ https://kishindowild.com/`;
     const notesEl = document.getElementById("eb_notes");
     if (notesEl) notesEl.value = booking.notes || "";
 
-    toggleEditBookingAgentFields();
+    window.KishindoApp.toggleEditBookingAgentFields();
 
     const suites = booking.suites || [];
     [1, 2, 3, 4].forEach(idx => {
@@ -1543,6 +1636,17 @@ https://kishindowild.com/`;
       }
     }
 
+    for (let idx = 1; idx <= 4; idx++) {
+      const sName = document.getElementById(`eb_suite_${idx}`)?.value;
+      const sPin = document.getElementById(`eb_pin_${idx}`)?.value?.trim() || "";
+      if (!sName || !sPin) continue;
+      const oldSuite = (booking.suites || []).find(s => s.name === sName);
+      if (sPin !== oldSuite?.pin && !isValidSuitePin(sPin, newNbid)) {
+        alert(`PIN for ${sName} must use ${getBookingPinPrefix(newNbid)}-### format.`);
+        return;
+      }
+    }
+
     booking.nbid = newNbid;
     booking.bookingType = document.getElementById("eb_type").value;
     const custEl = document.getElementById("eb_customer_no");
@@ -1580,9 +1684,15 @@ https://kishindowild.com/`;
       const sPin = document.getElementById(`eb_pin_${idx}`)?.value?.trim() || "";
       if (sName) {
         const oldSuite = (booking.suites || []).find(s => s.name === sName);
+        const keepLegacyPin = oldSuite && sPin === oldSuite.pin &&
+          String(newNbid) === String(originalNbid) && /^\d{4}$/.test(sPin);
+        const pin = isValidSuitePin(sPin, newNbid)
+          ? sPin
+          : (isValidSuitePin(oldSuite?.pin, newNbid) ? oldSuite.pin : (keepLegacyPin ? sPin : generatePin(newNbid)));
         newSuites.push({
           name: sName,
-          pin: sPin.length === 4 ? sPin : (oldSuite?.pin || String(Math.floor(1000 + Math.random() * 9000))),
+          pin,
+          ...(Number(oldSuite?.guestCount) > 0 ? { guestCount: Number(oldSuite.guestCount) } : {}),
           bedConfig: sBed === "— None —" ? "King Bed" : sBed,
           status: oldSuite?.status || "Pending"
         });
@@ -2206,7 +2316,7 @@ https://kishindowild.com/`;
       let score = 0;
       if (norm.some(h => /^(bookingnumber|bookingno|bookingid|nbbookingid|nightsbridgebookingid|nbid|bbid|bookingref|bookingnr|booking)$/.test(h) || (/booking(no|nr|number|id|ref)/.test(h) && !/agent|date|status/.test(h)))) score += 3;
       if (norm.some(h => /(guestname|clientname|customername|surname|lastname|firstname|fullname)/.test(h) || /^(guest|client|customer|name)$/.test(h))) score += 2;
-      if (norm.some(h => /(country|nationality|diet|dietary|medical|allerg|dob|dateofbirth|birthdate)/.test(h))) score += 2;
+      if (norm.some(h => /(country|nationality|diet|dietary|medical|allerg|dob|dateofbirth|birthdate|guesttype|persontype)/.test(h))) score += 2;
       if (norm.some(h => /(room|unit|suite|guestno|guestnumber|customerno|clientno|customernumber|clientnumber|mobile|phone|email)/.test(h))) score += 1;
 
       if (score > bestScore) {
@@ -2251,6 +2361,8 @@ https://kishindowild.com/`;
       guestNumIdx = rawHeaders.findIndex(r => /^(guest\s*#|person\s*#|pax\s*#|guest\s*no\.?|guest\s*nr\.?)$/i.test(String(r || "").trim()));
     }
 
+    let guestTypeIdx = findCol(["guesttype", "persontype", "occupanttype", "guestcategory", "paxcategory"]);
+
     let customerNoIdx = findCol(
       ["customernumber", "customerno", "customernr", "customerid", "customercode", "custno", "clientnumber", "clientno", "clientnr", "clientid", "clientcode", "profileid"],
       /agent|agency|booking/i
@@ -2261,7 +2373,7 @@ https://kishindowild.com/`;
     let surnameIdx = findCol(["guestsurname", "clientsurname", "customersurname", "guestlastname", "clientlastname", "surname", "lastname", "familyname"], /agent|agency/i);
     let nameIdx = findCol(
       ["guestname", "clientname", "customername", "fullname", "travellername", "paxname", "guest", "client", "customer", "name"],
-      /agent|agency|company|number|no$|nr$|num|id$|code|email|mail|phone|tel|mobile|country|diet|med|dob/i
+      /agent|agency|company|number|no$|nr$|num|id$|code|email|mail|phone|tel|mobile|country|diet|med|dob|type|category/i
     );
 
     let countryIdx = findCol(["countryofresidence", "passportcountry", "nationality", "country", "citizenship", "origin"], /code$/i);
@@ -2280,6 +2392,7 @@ https://kishindowild.com/`;
         if (typeof saved.nbidIdx === "number") nbidIdx = saved.nbidIdx;
         if (typeof saved.roomIdx === "number") roomIdx = saved.roomIdx;
         if (typeof saved.guestNumIdx === "number") guestNumIdx = saved.guestNumIdx;
+        if (typeof saved.guestTypeIdx === "number") guestTypeIdx = saved.guestTypeIdx;
         if (typeof saved.customerNoIdx === "number") customerNoIdx = saved.customerNoIdx;
         if (typeof saved.nameIdx === "number") { nameIdx = saved.nameIdx; firstNameIdx = -1; surnameIdx = -1; }
         if (typeof saved.countryIdx === "number") countryIdx = saved.countryIdx;
@@ -2324,6 +2437,7 @@ https://kishindowild.com/`;
       nbidIdx,
       roomIdx,
       guestNumIdx,
+      guestTypeIdx,
       customerNoIdx,
       titleIdx,
       firstNameIdx,
@@ -2379,6 +2493,7 @@ https://kishindowild.com/`;
         <div><strong>Join Key · Booking NBID / Nr:</strong><br>${makeSelect("nbidIdx", parsed.nbidIdx)}</div>
         <div><strong>Join Key · Room / Suite:</strong><br>${makeSelect("roomIdx", parsed.roomIdx)}</div>
         <div><strong>Join Key · Guest # (1–4):</strong><br>${makeSelect("guestNumIdx", parsed.guestNumIdx)}</div>
+        <div><strong>Guest Type:</strong><br>${makeSelect("guestTypeIdx", parsed.guestTypeIdx)}</div>
         <div><strong>Customer / Client No:</strong><br>${makeSelect("customerNoIdx", parsed.customerNoIdx)}</div>
         <div><strong>Guest Name:</strong><br>${makeSelect("nameIdx", parsed.nameIdx !== -1 ? parsed.nameIdx : parsed.surnameIdx)}</div>
         <div><strong>Country / Nationality:</strong><br>${makeSelect("countryIdx", parsed.countryIdx)}</div>
@@ -2437,7 +2552,7 @@ https://kishindowild.com/`;
 
   async function applyLinkedGuestSheet(parsedGuests, existingBookings) {
     const {
-      dataRows, nbidIdx, roomIdx, guestNumIdx, customerNoIdx,
+      dataRows, nbidIdx, roomIdx, guestNumIdx, guestTypeIdx, customerNoIdx,
       countryIdx, dobIdx, emailIdx, phoneIdx, dietIdx, medIdx, notesIdx, extractGuestName
     } = parsedGuests;
 
@@ -2482,9 +2597,13 @@ https://kishindowild.com/`;
       const dietary = clean(dietIdx);
       const medical = clean(medIdx);
       const notes = clean(notesIdx);
+      const importedGuestNumber = guestNumIdx !== -1 && cols[guestNumIdx] != null
+        ? parseInt(String(cols[guestNumIdx]).replace(/[^0-9]/g, ""), 10)
+        : 0;
+      const requestedSlot = importedGuestNumber >= 1 && importedGuestNumber <= 4 ? importedGuestNumber : 0;
+      const guestType = clean(guestTypeIdx);
 
-      // Skip blank guest rows carrying no details at all
-      if (!guestName && !customerNumber && !country && !dietary && !medical && !email && !phone) continue;
+      if (!guestName && !customerNumber && !country && !dietary && !medical && !email && !phone && !guestType && !requestedSlot) continue;
 
       const existingResp = await DataStore.getResponse(booking.nbid, targetSuite) || {
         nbid: booking.nbid,
@@ -2494,11 +2613,7 @@ https://kishindowild.com/`;
       };
 
       // Resolve Guest # (1..4): explicit column -> matching existing guest name -> next free slot
-      let slot = 0;
-      if (guestNumIdx !== -1 && cols[guestNumIdx] != null) {
-        const parsedSlot = parseInt(String(cols[guestNumIdx]).replace(/[^0-9]/g, ""), 10);
-        if (parsedSlot >= 1 && parsedSlot <= 4) slot = parsedSlot;
-      }
+      let slot = requestedSlot;
       if (!slot && guestName) {
         for (let g = 1; g <= 4; g++) {
           if (existingResp[`Guest${g}FullName`] && existingResp[`Guest${g}FullName`].toLowerCase() === guestName.toLowerCase()) {
@@ -2516,8 +2631,20 @@ https://kishindowild.com/`;
         slot = Math.min(4, Math.max(1, slotCounters[counterKey]));
       }
 
-      if (guestName && !existingResp[`Guest${slot}FullName`]) existingResp[`Guest${slot}FullName`] = guestName;
-      else if (guestName && !existingResp.Status) existingResp[`Guest${slot}FullName`] = guestName;
+      const guestNameKey = `Guest${slot}FullName`;
+      if (guestName && (!existingResp[guestNameKey] || existingResp[guestNameKey] === "King Bed")) {
+        existingResp[guestNameKey] = guestName;
+      } else if (guestName && existingResp[guestNameKey] !== guestName) {
+        if (window.confirm(`Guest ${slot} name differs. Overwrite "${existingResp[guestNameKey]}" with "${guestName}"?`)) {
+          existingResp[guestNameKey] = guestName;
+        }
+      }
+      if (guestType && !existingResp[`Guest${slot}Type`]) {
+        existingResp[`Guest${slot}Type`] = guestType;
+      }
+      for (let guestNumber = 2; guestNumber <= slot; guestNumber++) {
+        existingResp[`HasGuest${guestNumber}`] = "Yes";
+      }
 
       if (country) existingResp[`Guest${slot}Nationality`] = existingResp[`Guest${slot}Nationality`] || country;
       if (dob && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(dob)) existingResp[`Guest${slot}DOB`] = existingResp[`Guest${slot}DOB`] || dob;
@@ -2550,6 +2677,18 @@ https://kishindowild.com/`;
       let bookingChanged = false;
       const matchedSuiteObj = (booking.suites || []).find(s => s.name === targetSuite);
       const nextSuiteStatus = isAlreadyComplete ? "Complete" : "Partial";
+      if (matchedSuiteObj && Number(matchedSuiteObj.guestCount || 0) < slot) {
+        matchedSuiteObj.guestCount = slot;
+        bookingChanged = true;
+      }
+      const suiteGuestCounts = (booking.suites || []).map(s => Number(s.guestCount));
+      if (suiteGuestCounts.length && suiteGuestCounts.every(count => Number.isFinite(count) && count > 0)) {
+        const totalGuests = suiteGuestCounts.reduce((total, count) => total + count, 0);
+        if (Number(booking.guestCount) !== totalGuests) {
+          booking.guestCount = totalGuests;
+          bookingChanged = true;
+        }
+      }
       if (matchedSuiteObj && matchedSuiteObj.status !== nextSuiteStatus) {
         matchedSuiteObj.status = nextSuiteStatus;
         bookingChanged = true;
@@ -2690,10 +2829,11 @@ https://kishindowild.com/`;
 
           const actorEmail = window.KishindoApp.currentStaffEmail || "system";
           const now = new Date().toISOString();
-          const pin = String(Math.floor(1000 + Math.random() * 9000));
+          const pin = generatePin(nbid);
           existingBooking.suites.push({
             name: suiteName,
             pin,
+            guestCount: pax,
             bedConfig: "King Bed",
             status: "Pending"
           });
@@ -2712,7 +2852,13 @@ https://kishindowild.com/`;
 
         const checkIn = formatImportDate(checkInRaw);
         const defaultCheckout = new Date(new Date(checkIn).getTime() + 86400000).toISOString().split("T")[0];
-        const checkOut = formatImportDate(checkOutRaw, defaultCheckout);
+        const importedDepartureDate = formatImportDate(checkOutRaw, defaultCheckout);
+        const checkoutHeader = String(parsedMaster.rawHeaders[checkoutIdx] || "")
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, "");
+        const checkOut = /lastnight/.test(checkoutHeader)
+          ? new Date(new Date(`${importedDepartureDate}T00:00:00Z`).getTime() + 86400000).toISOString().split("T")[0]
+          : importedDepartureDate;
         const ciDate = new Date(checkIn);
         const coDate = new Date(checkOut);
         const nights = Math.max(1, Math.round((coDate - ciDate) / (1000 * 60 * 60 * 24)));
@@ -2723,9 +2869,9 @@ https://kishindowild.com/`;
         else if (/paid|settled|cleared/i.test(rawStatus)) stage = "Sanctuary Ready";
 
         const bookingType = agentRaw && !/direct|website/i.test(agentRaw) ? "Agent" : "Direct";
-        const pin = String(Math.floor(1000 + Math.random() * 9000));
+        const pin = generatePin(nbid);
         const suites = [
-          { name: suiteName, pin, bedConfig: "King Bed", status: "Pending" }
+          { name: suiteName, pin, guestCount: pax, bedConfig: "King Bed", status: "Pending" }
         ];
 
         const notesParts = [`Imported from NightsBridge (${agentRaw || "Direct"})`];
@@ -2797,6 +2943,7 @@ https://kishindowild.com/`;
 
   window.KishindoApp = {
     handleGuestLogin,
+    formatGuestPinInput,
     handleStaffLogin,
     startGuestForm,
     nextFormStep,
@@ -2831,6 +2978,8 @@ https://kishindowild.com/`;
       if (!confirm(`⚠️ CLEAR ALL BOOKINGS FROM DATABASE?\n\nThis will permanently remove all ${count} booking(s) and guest pre-arrival responses so you can import fresh NightsBridge data.\n\nTeam user accounts will be preserved.`)) {
         return;
       }
+      if (!confirm('Are you REALLY sure? This cannot be undone!')) return;
+      if (!confirm('Last confirmation: Clear database now?')) return;
       await DataStore.clearAllBookings();
       closeBookingDetail();
       await loadStaffDashboard();
@@ -2892,6 +3041,14 @@ https://kishindowild.com/`;
     updateDynamicGuestNames,
     toggleGuestBlock(guestNum, show) {
       State.formData[`HasGuest${guestNum}`] = show ? "Yes" : "No";
+      const optionsGrid = document.querySelector(`.options-grid[data-field="HasGuest${guestNum}"]`);
+      optionsGrid?.querySelectorAll('.option-card').forEach(card => card.classList.remove('selected'));
+      const choice = optionsGrid?.querySelector(`input[type="radio"][value="${show ? "Yes" : "No"}"]`);
+      if (choice) {
+        choice.checked = true;
+        choice.closest('.option-card')?.classList.add('selected');
+      }
+
       const block = document.getElementById(`guestBlock${guestNum}`);
       if (block) block.style.display = show ? "block" : "none";
 
@@ -2911,11 +3068,6 @@ https://kishindowild.com/`;
       if (!show) {
         for (let i = guestNum + 1; i <= 4; i++) {
           this.toggleGuestBlock(i, false);
-          const rYes = document.querySelector(`input[name="HasGuest${i}"][value="Yes"]`);
-          const rNo = document.querySelector(`input[name="HasGuest${i}"][value="No"]`);
-          if (rYes) { rYes.checked = false; rYes.closest('.option-card')?.classList.remove('selected'); }
-          if (rNo) { rNo.checked = false; rNo.closest('.option-card')?.classList.remove('selected'); }
-          State.formData[`HasGuest${i}`] = "";
         }
       }
       syncGuestFieldsVisibility();
@@ -3203,6 +3355,7 @@ https://kishindowild.com/`;
       }
 
       const suites = [];
+      let invalidCustomPin = false;
       ['1', '2', '3', '4'].forEach(i => {
         const sEl = document.getElementById(`nb_suite_${i}`);
         if (!sEl) return;
@@ -3210,10 +3363,17 @@ https://kishindowild.com/`;
         const sBed = document.getElementById(`nb_bed_${i}`)?.value;
         const customPin = document.getElementById(`nb_pin_${i}`) ? document.getElementById(`nb_pin_${i}`).value.trim() : '';
         if (sName) {
-          const pin = customPin.length === 4 ? customPin : String(Math.floor(1000 + Math.random() * 9000));
+          if (customPin && !isValidSuitePin(customPin, nbid)) {
+            alert(`PIN for ${sName} must use ${getBookingPinPrefix(nbid)}-### format.`);
+            invalidCustomPin = true;
+            return;
+          }
+          const pin = customPin || generatePin(nbid);
           suites.push({ name: sName, pin, bedConfig: sBed === '— None —' ? 'King Bed' : sBed, status: 'Pending' });
         }
       });
+
+      if (invalidCustomPin) return;
 
       if (!suites.length) {
         alert('Please assign at least one suite.');
@@ -3258,6 +3418,11 @@ https://kishindowild.com/`;
         updatedAt: now,
         auditLog: [{ action: 'Created Reservation', by: actorEmail, at: now }]
       };
+      const guestsPerSuite = Math.floor(guests / suites.length);
+      const extraGuests = guests % suites.length;
+      suites.forEach((suite, index) => {
+        suite.guestCount = guestsPerSuite + (index < extraGuests ? 1 : 0);
+      });
 
       await DataStore.saveBooking(newBooking);
       this.closeNewBookingModal();

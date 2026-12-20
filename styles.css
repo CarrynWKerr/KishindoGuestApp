@@ -301,6 +301,36 @@ h1, h2, h3, h4 {
   margin: 24px 0 28px;
 }
 
+.guest-pin-form {
+  max-width: 320px;
+  margin: 0 auto;
+  text-align: left;
+}
+
+.staff-auth-form input[type="email"],
+.staff-auth-form input[type="password"] {
+  min-height: 52px;
+  padding: 14px 16px;
+  border-radius: var(--radius-lg);
+  border-color: #D7D1C7;
+  background: #FFFEFC;
+  font-size: 15px;
+}
+
+.staff-auth-form input[type="password"] {
+  letter-spacing: 0.08em;
+}
+
+.pin-password {
+  margin: 4px 0 20px;
+  padding: 14px 18px !important;
+  border-radius: var(--radius-lg) !important;
+  font-size: 24px !important;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-align: center;
+}
+
 .pin-box {
   width: 60px;
   height: 68px;
@@ -509,6 +539,7 @@ h1, h2, h3, h4 {
 
 input[type="text"],
 input[type="email"],
+input[type="password"],
 input[type="date"],
 input[type="tel"],
 input[type="number"],

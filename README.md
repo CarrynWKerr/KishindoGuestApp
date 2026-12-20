@@ -56,7 +56,7 @@ No command line, no Git required, and zero hosting costs.
 ## 🔑 Default Access Details
 
 - **Guest Access**:
-  - Try demo PIN: `4821` (Suite Ussuri, Booking NBID `116057573`)
+  - Enter the suite PIN supplied by Reservations in `####-###` format (first 4 booking-ID digits, hyphen, and 3 random digits).
 - **Lodge Staff Access**:
   - Switch tab to **Lodge Anchor**
   - Staff PIN: `1234`

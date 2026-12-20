@@ -61,17 +61,17 @@
       <div class="card-white" style="box-shadow: var(--shadow-elevated);">
         <div class="banner-card" style="text-align: center;">Sign In to Operations (Admin / Anchor)</div>
         <div class="card-body" style="padding: 32px 36px;">
-          <form onsubmit="event.preventDefault(); window.KishindoApp.handleStaffLoginEmail();">
+          <form class="staff-auth-form" onsubmit="event.preventDefault(); window.KishindoApp.handleStaffLoginEmail();">
             <div class="field-group">
-              <label class="field-label">Email Address <span class="req">*</span></label>
-              <input type="email" id="staffEmail" placeholder="reservations@kishindowild.com" required autocomplete="username" autofocus>
+              <label class="field-label" for="staffEmail">Email Address <span class="req">*</span></label>
+              <input type="email" id="staffEmail" name="username" placeholder="reservations@kishindowild.com" required autocomplete="username" autofocus>
             </div>
             <div class="field-group" style="margin-top: 18px;">
               <div style="display:flex; justify-content:space-between; align-items:center;">
-                <label class="field-label" style="margin-bottom:0;">Password <span class="req">*</span></label>
+                <label class="field-label" for="staffPassword" style="margin-bottom:0;">Password <span class="req">*</span></label>
                 <a href="#" onclick="event.preventDefault(); window.KishindoApp.handleForgotPassword();" style="font-size:11px; color:var(--brand-ochre); text-decoration:none; font-weight:600;">Forgot password?</a>
               </div>
-              <input type="password" id="staffPassword" placeholder="••••••••" required autocomplete="current-password" style="margin-top:6px;">
+              <input type="password" id="staffPassword" name="password" placeholder="Enter your password" required autocomplete="current-password" style="margin-top:6px;">
             </div>
             <div id="staffAuthError" class="error-banner" style="margin-top:14px;"></div>
             <button type="submit" class="btn btn-primary btn-full" style="margin-top: 22px;">Access Lodge Operations →</button>
@@ -286,7 +286,7 @@
             </div>
             <div style="width:90px;">
               <label class="field-label">PIN</label>
-              <input type="text" id="nb_pin_1" maxlength="4" placeholder="Auto" style="text-align:center;font-weight:600;letter-spacing:0.1em;">
+              <input type="text" id="nb_pin_1" maxlength="8" placeholder="Auto" style="text-align:center;font-weight:600;letter-spacing:0.1em;">
             </div>
           </div>
         </div>
@@ -314,7 +314,7 @@
             </div>
             <div style="width:90px;">
               <label class="field-label">PIN</label>
-              <input type="text" id="nb_pin_2" maxlength="4" placeholder="Auto" style="text-align:center;font-weight:600;letter-spacing:0.1em;">
+              <input type="text" id="nb_pin_2" maxlength="8" placeholder="Auto" style="text-align:center;font-weight:600;letter-spacing:0.1em;">
             </div>
           </div>
         </div>
@@ -342,7 +342,7 @@
             </div>
             <div style="width:90px;">
               <label class="field-label">PIN</label>
-              <input type="text" id="nb_pin_3" maxlength="4" placeholder="Auto" style="text-align:center;font-weight:600;letter-spacing:0.1em;">
+              <input type="text" id="nb_pin_3" maxlength="8" placeholder="Auto" style="text-align:center;font-weight:600;letter-spacing:0.1em;">
             </div>
           </div>
         </div>
@@ -370,7 +370,7 @@
             </div>
             <div style="width:90px;">
               <label class="field-label">PIN</label>
-              <input type="text" id="nb_pin_4" maxlength="4" placeholder="Auto" style="text-align:center;font-weight:600;letter-spacing:0.1em;">
+              <input type="text" id="nb_pin_4" maxlength="8" placeholder="Auto" style="text-align:center;font-weight:600;letter-spacing:0.1em;">
             </div>
           </div>
         </div>
@@ -498,7 +498,7 @@
             </div>
             <div style="width:90px;">
               <label class="field-label">PIN</label>
-              <input type="text" id="eb_pin_1" maxlength="4" style="text-align:center;font-weight:600;letter-spacing:0.1em;">
+              <input type="text" id="eb_pin_1" maxlength="8" style="text-align:center;font-weight:600;letter-spacing:0.1em;">
             </div>
           </div>
         </div>
@@ -526,7 +526,7 @@
             </div>
             <div style="width:90px;">
               <label class="field-label">PIN</label>
-              <input type="text" id="eb_pin_2" maxlength="4" style="text-align:center;font-weight:600;letter-spacing:0.1em;">
+              <input type="text" id="eb_pin_2" maxlength="8" style="text-align:center;font-weight:600;letter-spacing:0.1em;">
             </div>
           </div>
         </div>
@@ -554,7 +554,7 @@
             </div>
             <div style="width:90px;">
               <label class="field-label">PIN</label>
-              <input type="text" id="eb_pin_3" maxlength="4" style="text-align:center;font-weight:600;letter-spacing:0.1em;">
+              <input type="text" id="eb_pin_3" maxlength="8" style="text-align:center;font-weight:600;letter-spacing:0.1em;">
             </div>
           </div>
         </div>
@@ -582,7 +582,7 @@
             </div>
             <div style="width:90px;">
               <label class="field-label">PIN</label>
-              <input type="text" id="eb_pin_4" maxlength="4" style="text-align:center;font-weight:600;letter-spacing:0.1em;">
+              <input type="text" id="eb_pin_4" maxlength="8" style="text-align:center;font-weight:600;letter-spacing:0.1em;">
             </div>
           </div>
         </div>
@@ -631,7 +631,7 @@
       </div>
       <div class="modal-body">
         <p style="font-size:13px; color:var(--charcoal-muted); margin-bottom:16px;">
-          Upload your raw <strong>NightsBridge <code>.xlsx</code> Booking Summary</strong> (Master) and, optionally, your <strong>Linked Guest Details Spreadsheet</strong>. Guest country, Client Number, DOB, dietaries, and contact details are automatically joined by <strong>NBID + Room + Guest #</strong>. You can also upload the Guest Sheet alone to enrich existing bookings.
+          Upload your raw <strong>NightsBridge <code>.xlsx</code> Booking Summary</strong> (Master) and, optionally, your <strong>Linked Guest Details Spreadsheet</strong>. Each <strong>NBID + Room</strong> gets one shared pre-arrival form; guest details are joined by guest number, and the room's guest count opens the matching guest sections. Include a row for each guest and map <strong>Guest Type</strong> (for example, Adult or Child); a blank guest name is okay when the row has a guest number. You can also upload the Guest Sheet alone to enrich existing bookings.
         </p>
 
         <!-- SECTION 1: MASTER BOOKING SUMMARY -->
@@ -672,7 +672,7 @@
 
           <div class="field-group" style="margin-bottom:0;">
             <label class="field-label">Guest Details Preview / Paste Data (Optional)</label>
-            <textarea id="nb_guest_csv_textarea" oninput="window.KishindoApp.handleNightsBridgeGuestTextInput()" placeholder="Upload Guest Spreadsheet .xlsx above, or paste Guest columns (Booking NBID, Room, Guest #, Client No, Guest Name, Country, Dietary...)" style="min-height:80px; font-family:monospace; font-size:11px; width:100%; border:1px solid var(--border-light); border-radius:var(--radius-sm); padding:8px;"></textarea>
+            <textarea id="nb_guest_csv_textarea" oninput="window.KishindoApp.handleNightsBridgeGuestTextInput()" placeholder="Upload Guest Spreadsheet .xlsx above, or paste Guest columns (Booking NBID, Room, Guest #, Guest Type, Guest Name, Client No, Country...)" style="min-height:80px; font-family:monospace; font-size:11px; width:100%; border:1px solid var(--border-light); border-radius:var(--radius-sm); padding:8px;"></textarea>
           </div>
         </div>
 

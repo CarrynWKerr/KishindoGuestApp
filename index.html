@@ -58,19 +58,18 @@
 
       <!-- Guest PIN Entry -->
       <div id="guestAuthTab" class="card-white" style="box-shadow: var(--shadow-elevated);">
-        <div class="banner-card" style="text-align: center;">Enter Your 4-Digit Suite PIN</div>
+        <div class="banner-card" style="text-align: center;">Enter Your Suite PIN</div>
         <div class="card-body" style="text-align: center;">
           <p style="font-size: 13px; color: var(--charcoal-muted); margin-bottom: 20px;">
-            Please enter the personal 4-digit PIN provided in your welcome email from Reservations.
+            Enter the PIN from Reservations: the first 4 digits are your booking ID, followed by a hyphen and a randomly generated 3-digit code.
           </p>
-          <div class="pin-inputs" id="guestPinInputs">
-            <input type="tel" maxlength="1" class="pin-box" value="" autofocus>
-            <input type="tel" maxlength="1" class="pin-box" value="">
-            <input type="tel" maxlength="1" class="pin-box" value="">
-            <input type="tel" maxlength="1" class="pin-box" value="">
-          </div>
-          <div id="guestPinError" class="error-banner"></div>
-          <button class="btn btn-ochre btn-full" onclick="window.KishindoApp.handleGuestLogin()">Unlock My Pre-Arrival Form</button>
+          <form id="guestPinForm" class="guest-pin-form" autocomplete="on" onsubmit="event.preventDefault(); window.KishindoApp.handleGuestLogin();">
+            <label class="field-label" for="guestPin">Suite PIN</label>
+            <input type="password" id="guestPin" name="password" class="pin-password" inputmode="numeric" pattern="[0-9]{4}-[0-9]{3}|[0-9]{4}" maxlength="8" placeholder="1234-567" oninput="window.KishindoApp.formatGuestPinInput(this)" aria-describedby="guestPinHint" required autocomplete="current-password" autofocus>
+            <p id="guestPinHint" style="font-size:12px; color:var(--charcoal-muted); margin:-10px 0 20px;">Format: booking ID (4 digits) — 3-digit code</p>
+            <div id="guestPinError" class="error-banner"></div>
+            <button type="submit" class="btn btn-ochre btn-full">Unlock My Pre-Arrival Form</button>
+          </form>
         </div>
       </div>
 
@@ -166,7 +165,7 @@
 
           <div style="background:rgba(211,114,51,0.06); border:1px solid rgba(211,114,51,0.22); padding:12px 18px; border-radius:var(--radius-sm); margin-bottom:24px; font-size:12px; line-height:1.5; color:var(--charcoal-dark); display:flex; align-items:center; gap:10px;">
             <span style="font-size:16px;">✏️</span>
-            <span><strong>Editable Anytime:</strong> You are welcome to submit with whatever details you have right now. You can return at any date using your 4-digit PIN to update or add more details.</span>
+            <span><strong>Editable Anytime:</strong> You are welcome to submit with whatever details you have right now. You can return at any date using your suite PIN to update or add more details.</span>
           </div>
 
           <!-- ── Section 1: Welcome & Contact ── -->

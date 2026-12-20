@@ -22,7 +22,7 @@ The **Admin Role** is designed for General Managers, Operations Directors, and H
    `[Your Name] · Admin Role` (highlighted with an amber badge).
 
 > [!NOTE]
-> Guests use `https://kishindo-guests.pages.dev/` with their 4-digit Suite PIN. Staff and Admins always access through `/admin` or `/administrator`.
+> Guests use `https://kishindo-guests.pages.dev/` with their Suite PIN in `####-###` format: the first 4 booking-ID digits, a hyphen, and a 3-digit code. Staff and Admins always access through `/admin` or `/administrator`.
 
 ---
 
@@ -68,7 +68,7 @@ Click **Remove** next to the user row. You cannot remove your own active account
    - Suite 3: **Zaria** (Max 2 guests)
    - Suite 4: **Guide's Room** (Max 2 guests — photographic tour guides)
    - Choose bed setup: `King Bed` or `Two Twin Single Beds`.
-   - Each suite is automatically allocated a random 4-digit PIN (or you may specify a custom PIN).
+   - Each suite is automatically allocated a PIN with the first 4 booking-ID digits, a hyphen, and 3 random digits (or you may specify a custom PIN in the same format).
 4. Click **Create Reservation**.
 
 ### Editing an Existing Reservation (Admin & Anchor)

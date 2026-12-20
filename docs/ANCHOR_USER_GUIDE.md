@@ -77,7 +77,7 @@ Inside every booking detail view is the **Operations Copy & Paste** tool.
 The booking detail view includes ready-to-dispatch email templates:
 
 ### Available Templates:
-- **Pre-Arrival Invitation:** Welcomes the guest, provides their assigned suite details, and includes their secure 4-digit PIN to access their online pre-arrival form.
+- **Pre-Arrival Invitation:** Welcomes the guest, provides their assigned suite details, and includes their secure `####-###` Suite PIN to access their online pre-arrival form.
 - **PIN Reminder:** A concise reminder sent 7 days and 3 days before arrival if responses are still pending.
 
 ### How to Dispatch:
@@ -97,7 +97,7 @@ Kishindo Canyon Lodge features 4 distinct luxury sanctuary suites:
 - **Suite 4: Guide's Room** (Max 2 Guests) — Dedicated sanctuary suite for private photographic tour guides.
 
 > [!NOTE]
-> Photographic tour guides stay in **Suite 4 (Guide's Room)** as guests with their own 4-digit Suite PIN. They do not log into the lodge operations portal.
+> Photographic tour guides stay in **Suite 4 (Guide's Room)** as guests with their own `####-###` Suite PIN. They do not log into the lodge operations portal.
 
 ---
 
