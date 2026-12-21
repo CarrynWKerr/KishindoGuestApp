@@ -11,6 +11,21 @@
     const timestamp = Date.parse(value + 'T00:00:00Z');
     return Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0,10) === value;
   };
+  // Schedule times are local clock times, not UTC timestamps.
+  function normalizeFlightTime(value) {
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value) || value < 0 || value >= 1) return '';
+      const minutes = Math.round(value * 1440) % 1440;
+      return String(Math.floor(minutes/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0');
+    }
+    const raw=String(value??'').trim();
+    const match=/^(\d{1,2})[:hH.](\d{2})(?::00)?\s*(am|pm)?$/i.exec(raw);
+    if(!match)return '';
+    let hour=Number(match[1]);const minute=Number(match[2]),meridiem=match[3]?.toLowerCase();
+    if(meridiem){if(hour<1||hour>12)return '';hour=hour%12+(meridiem==='pm'?12:0);}
+    if(hour>23||minute>59)return '';
+    return String(hour).padStart(2,'0')+':'+String(minute).padStart(2,'0');
+  }
   const validDetail = value => realText(value) && !/^(?:none(?: declared)?|no|nil|not applicable)$/i.test(value.trim());
   const hasValue = value => Array.isArray(value) ? value.some(hasValue) :
     typeof value === 'string' ? value.trim() !== '' : value !== undefined && value !== null;
@@ -84,10 +99,18 @@
       Array.from({length:count},(_,i)=>validDetail(form[`Guest${i+1}${kind}`])).every(Boolean);
     requireField('ArrivalDetails','Arrival information','sec-transport',travelOk('ArrivalDetails','FlightInDetails'));
     requireField('DepartureDetails','Departure information','sec-transport',travelOk('DepartureDetails','FlightOutDetails'));
+    for (const [direction,label] of [['Inbound','Inbound'],['Outbound','Outbound']]) {
+      const usage=form[direction+'FlightUsed'];
+      requireField(direction+'FlightUsed',label+' flight — Yes or No','sec-transport',explicitYesNo(usage));
+      if (isYes(usage)) {
+        requireField(direction+'Airline',label+' airline / charter operator','sec-transport',validDetail(form[direction+'Airline']));
+        requireField(direction+'FlightTime',label+' scheduled '+(direction==='Inbound'?'arrival':'departure')+' time','sec-transport',Boolean(normalizeFlightTime(form[direction+'FlightTime'])));
+      }
+    }
     requireField('CheckInTime','Approximate check-in time','sec-transport',['14h00','15h00','16h00'].includes(form.CheckInTime));
     requireField('GuestContactNumbers','Guest mobile / WhatsApp numbers','sec-contacts',realText(form.GuestContactNumbers)&&/\d/.test(form.GuestContactNumbers));
     const hasSavedData=Object.entries(form).some(([key,value])=>!['nbid','suite','Status','updatedAt'].includes(key)&&hasValue(value));
     return {status:outstanding.length===0?'Complete':hasSavedData?'Partial':'Pending',outstanding,required,completed:required-outstanding.length,guestCount:count,bookedCount};
   }
-  root.KishindoCompletion = Object.freeze({evaluateSuiteCompletion,allocatedGuestCount});
+  root.KishindoCompletion = Object.freeze({evaluateSuiteCompletion,allocatedGuestCount,normalizeFlightTime});
 })(typeof window !== 'undefined' ? window : globalThis);

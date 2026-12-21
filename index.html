@@ -16,7 +16,7 @@
   <meta name="description" content="Kishindo Conservation Reserve — Pre-Arrival Concierge & Guest Experience">
 
   <!-- Stylesheet -->
-  <link rel="stylesheet" href="styles.css?v=20261221-safe-suite-import">
+  <link rel="stylesheet" href="styles.css?v=20261221-flight-details">
 
   <!-- Supabase client and spreadsheet parser -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -625,11 +625,49 @@
             </div>
             <div class="field-group">
               <label class="field-label">Arrival Information <span class="req">*</span></label>
-              <textarea name="ArrivalDetails" placeholder="Arrival transfers, flight details (if applicable), meeting point and other logistics"></textarea>
+              <textarea name="ArrivalDetails" placeholder="Arrival transfers, meeting point and other logistics (including separate flight details if applicable)"></textarea>
+            </div>
+            <div class="field-group" style="padding-top:12px;border-top:1px solid var(--border-light);">
+              <label class="field-label">Inbound flight (including charter) <span class="req">*</span></label>
+              <div class="options-grid" data-field="InboundFlightUsed" data-type="radio">
+                <div class="option-card" onclick="window.KishindoApp.toggleFlightDetails('Inbound',true)"><input type="radio" name="InboundFlightUsed" value="Yes"><label class="option-card-label">Yes</label></div>
+                <div class="option-card" onclick="window.KishindoApp.toggleFlightDetails('Inbound',false)"><input type="radio" name="InboundFlightUsed" value="No"><label class="option-card-label">No flight</label></div>
+              </div>
+              <p class="field-helper" id="inboundImportedFlightDetails" hidden></p>
+              <div id="inboundFlightFields" style="display:none;margin-top:14px;">
+                <p class="field-helper">Provide the main flight for this suite. If guests are on different flights, include the additional details in the arrival information above.</p>
+                <div class="field-group">
+                  <label class="field-label" for="InboundAirline">Airline / charter operator <span class="req">*</span></label>
+                  <input type="text" name="InboundAirline" id="InboundAirline" placeholder="Airline or charter operator">
+                </div>
+                <div class="field-row-2">
+                  <div class="field-group"><label class="field-label" for="InboundFlightNumber">Flight number (if known)</label><input type="text" name="InboundFlightNumber" id="InboundFlightNumber" placeholder="e.g. AB123"></div>
+                  <div class="field-group"><label class="field-label" for="InboundFlightTime">Scheduled flight arrival time (local) <span class="req">*</span></label><input type="time" name="InboundFlightTime" id="InboundFlightTime"></div>
+                </div>
+              </div>
             </div>
             <div class="field-group">
               <label class="field-label">Departure Information <span class="req">*</span></label>
-              <textarea name="DepartureDetails" placeholder="Departure transfer, flight details (if applicable) and onward travel"></textarea>
+              <textarea name="DepartureDetails" placeholder="Departure transfer and onward travel (including separate flight details if applicable)"></textarea>
+            </div>
+            <div class="field-group" style="padding-top:12px;border-top:1px solid var(--border-light);">
+              <label class="field-label">Outbound flight (including charter) <span class="req">*</span></label>
+              <div class="options-grid" data-field="OutboundFlightUsed" data-type="radio">
+                <div class="option-card" onclick="window.KishindoApp.toggleFlightDetails('Outbound',true)"><input type="radio" name="OutboundFlightUsed" value="Yes"><label class="option-card-label">Yes</label></div>
+                <div class="option-card" onclick="window.KishindoApp.toggleFlightDetails('Outbound',false)"><input type="radio" name="OutboundFlightUsed" value="No"><label class="option-card-label">No flight</label></div>
+              </div>
+              <p class="field-helper" id="outboundImportedFlightDetails" hidden></p>
+              <div id="outboundFlightFields" style="display:none;margin-top:14px;">
+                <p class="field-helper">Provide the main flight for this suite. If guests are on different flights, include the additional details in the departure information above.</p>
+                <div class="field-group">
+                  <label class="field-label" for="OutboundAirline">Airline / charter operator <span class="req">*</span></label>
+                  <input type="text" name="OutboundAirline" id="OutboundAirline" placeholder="Airline or charter operator">
+                </div>
+                <div class="field-row-2">
+                  <div class="field-group"><label class="field-label" for="OutboundFlightNumber">Flight number (if known)</label><input type="text" name="OutboundFlightNumber" id="OutboundFlightNumber" placeholder="e.g. AB123"></div>
+                  <div class="field-group"><label class="field-label" for="OutboundFlightTime">Scheduled flight departure time (local) <span class="req">*</span></label><input type="time" name="OutboundFlightTime" id="OutboundFlightTime"></div>
+                </div>
+              </div>
             </div>
             <div class="field-group">
               <label class="field-label">Approximate Check-in Time <span class="req">*</span></label>
@@ -791,7 +829,7 @@
   </main>
 
   <!-- Application Logic -->
-  <script src="common/completion.js?v=20261221-required-fields"></script>
-  <script src="app.js?v=20261221-required-fields"></script>
+  <script src="common/completion.js?v=20261221-flight-details"></script>
+  <script src="app.js?v=20261221-flight-details"></script>
 </body>
 </html>

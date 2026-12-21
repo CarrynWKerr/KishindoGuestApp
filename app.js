@@ -6,7 +6,7 @@
 (function() {
   'use strict';
 
-  const {evaluateSuiteCompletion, allocatedGuestCount} = window.KishindoCompletion;
+  const {evaluateSuiteCompletion, allocatedGuestCount, normalizeFlightTime} = window.KishindoCompletion;
 
   // ── 1. Brand & Room Specifications (from 2026-2027 Rate Card) ──
   const SUITE_SPECS = {
@@ -1138,8 +1138,10 @@
     const activeEl = document.querySelector('.step-container.active');
     if (!activeEl) return;
 
-    activeEl.querySelectorAll('input[type="text"], input[type="email"], input[type="date"], input[type="tel"], textarea').forEach(inp => {
+    activeEl.querySelectorAll('input[type="text"], input[type="email"], input[type="date"], input[type="tel"], input[type="time"], textarea').forEach(inp => {
       if (!inp.name) return;
+      const flightMatch=/^(Inbound|Outbound)(Airline|FlightNumber|FlightTime)$/.exec(inp.name);
+      if(flightMatch){const used=activeEl.querySelector(`input[name="${flightMatch[1]}FlightUsed"]:checked`)?.value||State.formData[flightMatch[1]+'FlightUsed'];if(used!=='Yes')return;}
       const guestMatch=/^Guest([1-4])/.exec(inp.name);
       if (guestMatch && Number(guestMatch[1])>getActiveGuestCount()) return;
       const value = inp.value.trim();
@@ -1196,6 +1198,12 @@
 
   function syncConditionalFieldVisibility() {
     const data = State.formData;
+    for(const direction of ['Inbound','Outbound']){
+      const fields=document.getElementById(direction.toLowerCase()+'FlightFields');
+      if(fields)fields.style.display=data[direction+'FlightUsed']==='Yes'?'block':'none';
+      const note=document.getElementById(direction.toLowerCase()+'ImportedFlightDetails');
+      if(note){const extra=flightReportLines(data,direction,getActiveGuestCount()).slice(1);note.hidden=!extra.length;note.textContent=extra.length?'Other imported flight information: '+extra.join('; '):'';}
+    }
     // Visit year groups (1–4)
     for (let i = 1; i <= 4; i++) {
       const visitEl = document.getElementById(`visitYearGroup${i}`);
@@ -1262,7 +1270,7 @@
 
       const inp = document.querySelector(`[name="${key}"]`);
       if (inp && (inp.tagName === 'TEXTAREA' || (inp.tagName === 'INPUT' && !['radio', 'checkbox'].includes(inp.type)))) {
-        inp.value = val;
+        inp.value = inp.type==='time'?normalizeFlightTime(val):val;
       }
     }
   }
@@ -1328,6 +1336,30 @@
     const legacy = String(response[legacyField] || "").trim();
     if (!legacy || primary.includes(legacy)) return primary;
     return [primary, legacy].filter(Boolean).join("; ");
+  }
+
+  const FLIGHT_DIRECTIONS=['Inbound','Outbound'];
+  const FLIGHT_FIELDS=['FlightUsed','Airline','FlightNumber','FlightTime'];
+  const FLIGHT_KEYS=FLIGHT_DIRECTIONS.flatMap(direction=>FLIGHT_FIELDS.map(field=>direction+field));
+  const FLIGHT_EXPORT_LABELS=['Inbound Flight Applies','Inbound Airline / Charter Operator','Inbound Flight Number','Inbound Flight Arrival Time (Local)','Outbound Flight Applies','Outbound Airline / Charter Operator','Outbound Flight Number','Outbound Flight Departure Time (Local)'];
+
+  function flightSummary(form,direction,prefix='') {
+    const value=key=>form?.[prefix+direction+key];
+    if(value('FlightUsed')==='No')return 'No flight';
+    const details=[value('Airline'),value('FlightNumber'),normalizeFlightTime(value('FlightTime'))].filter(Boolean).join(' · ');
+    return details || (value('FlightUsed')==='Yes'?'Flight details outstanding':'Not yet confirmed');
+  }
+
+  function flightReportLines(form,direction,count) {
+    const main=flightSummary(form,direction);
+    const lines=[main];
+    for(let i=1;i<=Math.min(4,count);i++){
+      const prefix='Guest'+i;
+      if(!FLIGHT_FIELDS.some(key=>!importBlank(form?.[prefix+direction+key])))continue;
+      const details=flightSummary(form,direction,prefix);
+      if(details!==main)lines.push((form?.[prefix+'FullName']||'Guest '+i)+' (imported): '+details);
+    }
+    return lines;
   }
 
   // ── 8. Staff Dashboard ──
@@ -1571,6 +1603,13 @@
       lines.push(`  ${s.name}: ${names}`);
     });
 
+    lines.push('- Inbound / outbound flights:');
+    for(const suite of booking.suites||[]){
+      const form=responses.find(r=>r.suite===suite.name)||{};
+      const count=getSuiteGuestCount(booking,suite.name);
+      for(const direction of FLIGHT_DIRECTIONS) lines.push('  '+suite.name+' '+direction.toLowerCase()+': '+flightReportLines(form,direction,count).join('; '));
+    }
+
     lines.push(`- Bed configuration:`);
     (booking.suites || []).forEach(s => {
       const form=responses.find(r=>r.suite===s.name);
@@ -1774,6 +1813,7 @@ https://kishindowild.com/`;
             <p><strong>Travel Mode:</strong> ${escapeImportHtml(Array.isArray(resp.TransportMethod) ? resp.TransportMethod.join(', ') : (resp.TransportMethod || 'TBC'))}</p>
             <p><strong>Arrival information:</strong> ${escapeImportHtml(travelInformation(resp, 'arrival') || 'TBC')}</p>
             <p><strong>Departure information:</strong> ${escapeImportHtml(travelInformation(resp, 'departure') || 'TBC')}</p>
+            ${FLIGHT_DIRECTIONS.map(direction=>`<p><strong>${direction} flight:</strong> ${escapeImportHtml(flightReportLines(resp,direction,completion.guestCount).join('; '))}</p>`).join('')}
             <p><strong>Insurance:</strong> ${escapeImportHtml(resp.InsuranceDetails || 'TBC')}</p>
             ${resp.RoomConfigurationDetails ? `<p><strong>Imported bed information:</strong> ${escapeImportHtml(resp.RoomConfigurationDetails)}</p>` : ''}
           </div>
@@ -1818,7 +1858,7 @@ https://kishindowild.com/`;
         'Travel_Insurance',
         'Additional_Notes',
         'How_Did_You_Hear',
-        'Form_Status', 'Guest_Prefix', 'Guest_First_Name', 'Guest_Surname', 'Arrival_Information', 'Departure_Information', 'Guest_Insurance_Information', 'Last_Night', 'Other_Specific_Interests'
+        'Form_Status', 'Guest_Prefix', 'Guest_First_Name', 'Guest_Surname', 'Arrival_Information', 'Departure_Information', 'Guest_Insurance_Information', 'Last_Night', 'Other_Specific_Interests', ...FLIGHT_EXPORT_LABELS
       ]
     ];
 
@@ -1865,7 +1905,7 @@ https://kishindowild.com/`;
               resp.InsuranceDetails || '',
               resp.AdditionalInformation || '',
               resp.HowDidYouHear || '',
-              resp.Status || s.status, ...Object.values(namePartsForResponse(resp, i)), travelInformation(resp, "arrival", i), travelInformation(resp, "departure", i), resp[`Guest${i}InsuranceDetails`] || resp.InsuranceDetails || '', b.lastNight || '', resp.ReasonsForStayOther || ''
+              resp.Status || s.status, ...Object.values(namePartsForResponse(resp, i)), travelInformation(resp, "arrival", i), travelInformation(resp, "departure", i), resp[`Guest${i}InsuranceDetails`] || resp.InsuranceDetails || '', b.lastNight || '', resp.ReasonsForStayOther || '', ...FLIGHT_KEYS.map(key=>resp[key]??'')
             ]);
           }
         }
@@ -1890,7 +1930,7 @@ https://kishindowild.com/`;
             'Pending Submission',
             '', '', '', '', 'None declared', 'None declared',
             '', '', '', '', '', '', '', '', '', '',
-            s.status, '', '', '', '', '', '', b.lastNight || '', resp.ReasonsForStayOther || ''
+            s.status, '', '', '', '', '', '', b.lastNight || '', resp.ReasonsForStayOther || '', ...FLIGHT_KEYS.map(key=>resp[key]??'')
           ]);
         }
       }
@@ -1916,11 +1956,11 @@ https://kishindowild.com/`;
   ];
   const EXPORT_SUITE_KEYS = ['name','pin','guestCount','bedConfig','status'];
   const EXPORT_GUEST_KEYS = ['Prefix','FirstName','Surname','FullName','CustomerNumber','Type','DOB','Nationality','VisitedBefore','VisitYear',
-    'HasDiet','DietaryRequirements','HasMed','MedicalConditions','BedConfig','InsuranceDetails','ArrivalDetails','DepartureDetails'];
+    'HasDiet','DietaryRequirements','HasMed','MedicalConditions','BedConfig','InsuranceDetails','ArrivalDetails','DepartureDetails',...FLIGHT_KEYS];
   const EXPORT_FORM_KEYS = ['nbid','suite','Status','updatedAt','CustomerNumber','PrimaryEmail','BookingAgency','CheckInDate','CheckOutDate',
     'HasGuest2','HasGuest3','HasGuest4','RoomConfiguration','RoomConfigurationDetails','HasDietaryPreferences','HasMedicalConditions',
     'ReasonsForStay','ReasonsForStayOther','SpecialOccasions','TransportMethod','SelfDriveDeparture','CheckInTime','ArrivalDetails',
-    'DepartureDetails','GuestContactNumbers','EmergencyContactDetails','InsuranceDetails','AdditionalInformation','HowDidYouHear'];
+    'DepartureDetails','GuestContactNumbers','EmergencyContactDetails','InsuranceDetails','AdditionalInformation','HowDidYouHear',...FLIGHT_KEYS];
   const exportKeys = (known, records, exclude = () => false) => [...new Set([
     ...known, ...records.flatMap(record => Object.keys(record || {})).sort()
   ])].filter(key => !exclude(key));
@@ -1980,7 +2020,7 @@ https://kishindowild.com/`;
       ...commonRow(record),...exportCells(bookingKeys,record.booking),...exportCells(suiteKeys,record.suite),...exportCells(formKeys,record.responseRow?.response_data || {})
     ]);
     const guestColumns = [...commonColumns,'Guest Number','Guest Prefix','Guest First Name','Guest Surname','Guest Full Name','Guest Type','Nationality','Date of Birth','Guest Slot Has Saved Data','Primary Email','Bed Configuration',
-      'Dietary Requirements','Medical / Allergy Information','Arrival Information','Departure Information','Insurance Information','Other Specific Interests',
+      'Dietary Requirements','Medical / Allergy Information','Arrival Information','Departure Information','Insurance Information','Other Specific Interests',...FLIGHT_EXPORT_LABELS,
       ...exportLabels('Booking',bookingKeys),...exportLabels('Suite',suiteKeys),...exportLabels('Guest',guestKeys),...exportLabels('Form',sharedKeys)];
     const guestRows = [];
     const individual = [[],[],[],[]];
@@ -1996,7 +2036,7 @@ https://kishindowild.com/`;
         const row = [
           ...commonRow(record),i,name.prefix||null,name.firstName||null,name.surname||null,guest.FullName??null,guest.Type??null,guest.Nationality??null,guest.DOB??null,hasSavedData,form.PrimaryEmail??null,form.RoomConfiguration??suite.bedConfig??null,
           guest.DietaryRequirements??(guest.HasDiet==='No'?'None declared':null),guest.MedicalConditions??(guest.HasMed==='No'?'None declared':null),
-          travelInformation(form,'arrival',i)||null,travelInformation(form,'departure',i)||null,guest.InsuranceDetails??form.InsuranceDetails??null,form.ReasonsForStayOther??null,
+          travelInformation(form,'arrival',i)||null,travelInformation(form,'departure',i)||null,guest.InsuranceDetails??form.InsuranceDetails??null,form.ReasonsForStayOther??null,...FLIGHT_KEYS.map(key=>form[key]??null),
           ...exportCells(bookingKeys,booking),...exportCells(suiteKeys,suite),...exportCells(guestKeys,guest),...exportCells(sharedKeys,form)
         ];
         guestRows.push(row);individual[i-1].push(row);
@@ -2508,6 +2548,19 @@ https://kishindowild.com/`;
   }
 
   function detectGuestImportFields(headers, findCol) {
+    const flightColumns={};
+    for(const [direction,aliases] of [['inbound',['inbound','arrival','arriving','flightin','inflight']],['outbound',['outbound','departure','departing','flightout','outflight']]]){
+      const candidates=(terms)=>[...aliases.flatMap(alias=>terms.map(term=>alias+term)),...aliases.flatMap(alias=>terms.map(term=>term+alias))];
+      flightColumns[direction+'UsedIdx']=findCol(candidates(['flightused','flightapplies','hasflight','flightrequired','flightyesno']),/number|time|airline/i);
+      flightColumns[direction+'AirlineIdx']=findCol(candidates(['airline','airlinecharteroperator','flightairline','charteroperator','carrier']),/number|time/i);
+      flightColumns[direction+'NumberIdx']=findCol([...candidates(['flightnumber','flightno','flightnr','flightnum']),...(direction==='inbound'?['flightinnumber','flightinno']:['flightoutnumber','flightoutno'])],/time|airline/i);
+      flightColumns[direction+'TimeIdx']=findCol([...candidates(['flighttime','flightarrivaltime','flightdeparturetime','scheduledarrivaltime','scheduleddeparturetime']),...(direction==='inbound'?['flightintime','inboundtime']:['flightouttime','outboundtime'])],/date|number|airline/i);
+    }
+    const flightIndices=new Set(Object.values(flightColumns).filter(i=>i>=0));
+    const travelCol=(terms,exclude)=> {
+      const index=findCol(terms,exclude);
+      return flightIndices.has(index)?-1:index;
+    };
     const noAgent = /agent|agency|operator|company|channel/i;
     const fullNameIdx = findCol(["guestfullname", "guestname", "clientname", "customername", "leadguest", "contactname", "fullname", "travellername", "paxname", "bookedby", "primaryguest"], /agent|agency|first|last|sur|given|family|title|prefix|salutation|email|number|type|status|notes|diet|medical|country|nationality/i);
     const surnameIdx = findCol(["guestsurname", "clientsurname", "customersurname", "guestlastname", "clientlastname", "surname", "lastname", "familyname"], noAgent);
@@ -2524,8 +2577,9 @@ https://kishindowild.com/`;
       insuranceIdx: findCol(["insuranceinformation", "insurancedetails", "travelinsurance", "insurance", "medicalinsurance"], /provider|policy|number|company/i),
       insuranceProviderIdx: findCol(["insuranceprovider", "insurancecompany", "insurer"]),
       insurancePolicyIdx: findCol(["insurancepolicynumber", "policynumber", "policyno", "insurancepolicy"]),
-      arrivalDetailsIdx: findCol(["arrivalinformation", "arrivaldetails", "arrivalnotes", "arrivaltransport", "arrivaltransfer", "arrivalmethod", "travelarrival", "arrivaltimedetails", "arrivalflightdetails", "flightindetails", "arrivalflight", "flightin", "inboundflight"], /date|checkin/i),
-      departureDetailsIdx: findCol(["departureinformation", "departuredetails", "departurenotes", "departuretransport", "departuretransfer", "departuremethod", "traveldeparture", "departureflightdetails", "flightoutdetails", "departureflight", "flightout", "outboundflight"], /date|checkout|lastnight/i),
+      ...flightColumns,
+      arrivalDetailsIdx: travelCol(["arrivalinformation", "arrivaldetails", "arrivalnotes", "arrivaltransport", "arrivaltransfer", "arrivalmethod", "travelarrival", "arrivaltimedetails", "arrivalflightdetails", "flightindetails", "arrivalflight", "flightin", "inboundflight"], /date|checkin|airline|number|flightno|flightnum|flightnr|flighttime|flightused|flightapplies|flightrequired/i),
+      departureDetailsIdx: travelCol(["departureinformation", "departuredetails", "departurenotes", "departuretransport", "departuretransfer", "departuremethod", "traveldeparture", "departureflightdetails", "flightoutdetails", "departureflight", "flightout", "outboundflight"], /date|checkout|lastnight|airline|number|flightno|flightnum|flightnr|flighttime|flightused|flightapplies|flightrequired/i),
       dobIdx: findCol(["dateofbirth", "birthdate", "birthday", "dob"]),
       phoneIdx: findCol(["mobile", "cellphone", "cell", "telephone", "phone", "tel", "contactnumber", "contactno", "whatsapp"]),
       interestsIdx: findCol(["specialinstructions", "otherspecificinterests", "reasonsforstayother", "specificinterests", "guestinterests"], /arrival|departure|medical|diet|insurance/i),
@@ -2667,6 +2721,14 @@ https://kishindowild.com/`;
     ["Insurance Policy Number", "insurancePolicyIdx"],
     ["Arrival Information", "arrivalDetailsIdx"],
     ["Departure Information", "departureDetailsIdx"],
+    ["Inbound flight applies (Yes / No)", "inboundUsedIdx"],
+    ["Inbound airline / charter operator", "inboundAirlineIdx"],
+    ["Inbound flight number", "inboundNumberIdx"],
+    ["Inbound flight arrival time", "inboundTimeIdx"],
+    ["Outbound flight applies (Yes / No)", "outboundUsedIdx"],
+    ["Outbound airline / charter operator", "outboundAirlineIdx"],
+    ["Outbound flight number", "outboundNumberIdx"],
+    ["Outbound flight departure time", "outboundTimeIdx"],
     ["Other specific interests", "interestsIdx"]
   ];
 
@@ -2701,7 +2763,7 @@ https://kishindowild.com/`;
     if (bestRowIdx === -1 || bestScore < 4) return null;
 
     const rawHeaders = (matrix[bestRowIdx] || []).map(h => String(h || "").trim());
-    const headers = rawHeaders.map(h => h.toLowerCase().trim().replace(/[^a-z0-9]/g, ""));
+    const headers = rawHeaders.map(h => h.toLowerCase().trim().replace(/flight\s*#/g,"flightnumber").replace(/[^a-z0-9]/g, ""));
 
     const findCol = importColumnFinder(headers);
 
@@ -3047,7 +3109,7 @@ https://kishindowild.com/`;
     if (bestRowIdx === -1 || bestScore < 3) return null;
 
     const rawHeaders = (matrix[bestRowIdx] || []).map(h => String(h || "").trim());
-    const headers = rawHeaders.map(h => h.toLowerCase().trim().replace(/[^a-z0-9]/g, ""));
+    const headers = rawHeaders.map(h => h.toLowerCase().trim().replace(/flight\s*#/g,"flightnumber").replace(/[^a-z0-9]/g, ""));
 
     const findCol = importColumnFinder(headers);
 
@@ -3405,6 +3467,21 @@ https://kishindowild.com/`;
           fill(response, k(field), value);
           fillShared(field, value);
         }
+        for(const direction of FLIGHT_DIRECTIONS){
+          const lower=direction.toLowerCase();
+          const flightText=idx=>{const raw=clean(idx);return /^(?:tbc|tbd|unknown|pending|not known|not yet known|none|no|n\/?a|not applicable|[-—])$/i.test(raw)?'':raw;};
+          const airline=flightText(parsedGuests[lower+'AirlineIdx']);
+          const number=flightText(parsedGuests[lower+'NumberIdx']);
+          const time=normalizeFlightTime(cols[parsedGuests[lower+'TimeIdx']]);
+          const answer=clean(parsedGuests[lower+'UsedIdx']);
+          const used=/^yes$/i.test(answer)||(!answer&&(airline||number||time))?'Yes':/^(no|no flight|n\/?a|not applicable)$/i.test(answer)?'No':'';
+          fill(response,k(direction+'FlightUsed'),used);
+          // Do not merge a new itinerary into a conflicting existing one.
+          if(response[k(direction+'FlightUsed')]==='No')continue;
+          const values={Airline:airline,FlightNumber:number,FlightTime:time};
+          const conflicts=Object.entries(values).some(([key,value])=>value&&!importBlank(response[k(direction+key)])&&String(response[k(direction+key)]).toLowerCase()!==String(value).toLowerCase());
+          if(!conflicts)for(const [key,value] of Object.entries(values))fill(response,k(direction+key),value);
+        }
         const importedBed = normalizeImportBed(clean(bedIdx));
         const existingBed = response.RoomConfiguration || suite.bedConfig;
         fill(response, "RoomConfiguration", existingBed || importedBed);
@@ -3434,6 +3511,28 @@ https://kishindowild.com/`;
       }
       for(const [targetSuite,entry] of dirty){
         const assignedSuite=booking.suites.find(s=>s.name===targetSuite);
+        for(const direction of FLIGHT_DIRECTIONS){
+          const response=entry.response;
+          const guests=[1,2,3,4].map(i=>Object.fromEntries(FLIGHT_FIELDS.map(key=>[key,response['Guest'+i+direction+key]])));
+          const candidates=guests.filter(g=>g.FlightUsed==='Yes'||g.Airline||g.FlightNumber||g.FlightTime);
+          if(response[direction+'FlightUsed']==='No')continue;
+          if(candidates.length){
+            // Use a single compatible guest itinerary (prefer the complete one). Do
+            // not make a synthetic flight out of fields from different travellers.
+            const keys=['Airline','FlightNumber','FlightTime'];
+            const hasSuiteFields=keys.some(key=>!importBlank(response[direction+key]));
+            const eq=(a,b)=>String(a).toLowerCase()===String(b).toLowerCase();
+            const compatible=candidates.filter(g=>keys.every(key=>importBlank(response[direction+key])||importBlank(g[key])||eq(g[key],response[direction+key])) &&
+              (!hasSuiteFields||getSuiteGuestCount(booking,targetSuite)===1||['Airline','FlightNumber'].some(key=>!importBlank(response[direction+key])&&!importBlank(g[key])&&eq(response[direction+key],g[key]))));
+            const chosen=compatible.find(g=>g.Airline&&g.FlightTime)||compatible[0];
+            fillImportField(response,direction+'FlightUsed','Yes');
+            if(chosen){
+              for(const key of ['Airline','FlightNumber','FlightTime'])fillImportField(response,direction+key,chosen[key]);
+            }
+          }else if(guests.slice(0,getSuiteGuestCount(booking,targetSuite)).every(g=>g.FlightUsed==='No')){
+            fillImportField(response,direction+'FlightUsed','No');
+          }
+        }
         const completion=evaluateSuiteCompletion(booking,assignedSuite,entry.response);
         entry.isComplete=completion.status==='Complete';
         if(assignedSuite.status!==completion.status){assignedSuite.status=completion.status;bookingChanged=true;}
@@ -3896,6 +3995,13 @@ Some earlier records may already have been saved. Correct the issue, then retry 
     },
     closeNewBookingModal() {
       document.getElementById('newBookingModal').classList.remove('active');
+    },
+
+    toggleFlightDetails(direction,show) {
+      if(!['Inbound','Outbound'].includes(direction))return;
+      State.formData[direction+'FlightUsed']=show?'Yes':'No';
+      const fields=document.getElementById(direction.toLowerCase()+'FlightFields');
+      if(fields)fields.style.display=show?'block':'none';
     },
 
     toggleVisitYear(guestNum, show) {

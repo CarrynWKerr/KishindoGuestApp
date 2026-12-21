@@ -183,7 +183,7 @@ test('all invalid dates result in visible validation failure and no writes', asy
   assert.equal(h.responses.size,0); assert.equal(h.bookings.length,0);
 });
 
-test('legacy flight columns are mapped as arrival/departure information, never separate fields', () => {
+test('legacy free-text flight columns are still mapped as arrival/departure information', () => {
   const h=harness();
   const parsed=h.detectGuestSheetColumns([['NBID','Room','Guest Name','Flight In Details','Flight Out Details'],['80001111','Tibo','Test Guest','Arrival transfer','Departure transfer']]);
   assert.equal(parsed.arrivalDetailsIdx,3); assert.equal(parsed.departureDetailsIdx,4);
@@ -202,7 +202,7 @@ test('historical arrival and flight text are retained together without repeating
   assert.equal(h.travelInformation(response,'arrival'),'Road shuttle; Flight at 10h20');
 });
 
-test('CSV report keeps columns aligned for guest rows and pending suites; no separate flight columns', async () => {
+test('CSV report keeps columns aligned for guest rows and pending suites, including structured flight columns', async () => {
   const h=harness();
   const b={nbid:'87654321', checkIn:'2027-12-29',checkOut:'2028-01-01',lastNight:'2027-12-31',guestCount:2,suites:[{name:'Tibo',status:'Partial',guestCount:2,bedConfig:'King Bed'},{name:'Zaria',status:'Pending',guestCount:2}]};
   h.bookings.push(b);
@@ -219,6 +219,7 @@ test('CSV report keeps columns aligned for guest rows and pending suites; no sep
   assert.equal(rows[1][rows[0].indexOf('Departure_Information')],'Transfer');
   assert.equal(rows[1][rows[0].indexOf('Last_Night')],'2027-12-31');
   assert.equal(rows[0].includes('Flight_In_Details'),false);
+  assert.ok(rows[0].includes('Inbound Flight Arrival Time (Local)'));
   assert.equal(rows[1][rows[0].indexOf('Other_Specific_Interests')],'Bird photography');
 });
 
@@ -792,4 +793,56 @@ test('staff detail and operations report identify outstanding fields and per-gue
  const table=tables.find(t=>t.name==='Suites & All Form Fields');
  assert.equal(table.rows[0][table.columns.indexOf('Suite Form Status')],'Partial');
  assert.ok(table.rows[0][table.columns.indexOf('Outstanding Mandatory Fields')].includes('Guest 2: date of birth'));
+});
+
+test('structured flight import maps both directions, Excel time fractions, and guest-local itineraries without overwriting',async()=>{
+ const h=harness();
+ const columns=[...headers,'Inbound Airline','Inbound Flight #','Inbound Flight Arrival Time','Outbound Airline','Outbound Flight Number','Outbound Flight Departure Time'];
+ const row1=[...sample,'Example Airways','AB123',10.5/24,'Example Charter','CD456','13h15'];
+ const row2=[...sample,'Other Airways','XY999','11:25','Other Charter','ZZ999','16:45'];row2[2]='2';row2[4]='Other';row2[5]='Guest';row2[6]='224';
+ const row3=[...sample,'Separate Airline','EF777','09:30','Separate Charter','GH888','12:25'];row3[1]='2 – Ussuri';row3[2]='1';row3[4]='Third';row3[5]='Guest';row3[6]='225';
+ for(const detector of [h.detectNightsBridgeColumns,h.detectGuestSheetColumns]){
+   const parsed=detector([columns,row1,row2,row3]);
+   for(const [key,offset] of [['inboundAirlineIdx',0],['inboundNumberIdx',1],['inboundTimeIdx',2],['outboundAirlineIdx',3],['outboundNumberIdx',4],['outboundTimeIdx',5]])assert.equal(parsed[key],headers.length+offset,key);
+ }
+ h.State.pendingParsedColumns=h.detectNightsBridgeColumns([columns,row1,row2,row3]);await h.processNightsBridgeImport();
+ const key='87654321_Tibo',r=h.responses.get(key),other=h.responses.get('87654321_Ussuri');
+ assert.equal(r.InboundFlightUsed,'Yes');assert.equal(r.InboundAirline,'Example Airways');assert.equal(r.InboundFlightNumber,'AB123');assert.equal(r.InboundFlightTime,'10:30');assert.equal(r.OutboundFlightTime,'13:15');
+ assert.equal(r.Guest2InboundAirline,'Other Airways');assert.equal(r.Guest2InboundFlightTime,'11:25');assert.equal(other.InboundAirline,'Separate Airline');
+ const changed=[...row1];changed[headers.length]='Changed Airways';changed[headers.length+1]='XX001';changed[headers.length+2]='14:55';
+ h.State.pendingParsedColumns=h.detectNightsBridgeColumns([columns,changed,row2,row3]);await h.processNightsBridgeImport();
+ assert.equal(h.responses.get(key).InboundAirline,'Example Airways');assert.equal(h.responses.get(key).InboundFlightTime,'10:30');
+ const ops=h.buildOperationsSummary(h.bookings[0],[h.responses.get(key),other]);assert.match(ops,/Example Airways · AB123 · 10:30/);assert.match(ops,/Other Airways · XY999 · 11:25/);
+ const {tables}=h.buildFullExport({bookings:[{nbid:'87654321',booking_data:h.bookings[0]}],responses:[{nbid:'87654321',suite:'Tibo',response_data:r},{nbid:'87654321',suite:'Ussuri',response_data:other}]});
+ const register=tables.find(t=>t.name==='Consolidated Register');assert.equal(register.rows[0][register.columns.indexOf('Inbound Flight Arrival Time (Local)')],'10:30');
+ assert.ok(register.columns.includes('Guest / InboundFlightNumber'));
+});
+
+test('flight-only columns are not mistaken for free-text travel info or reservation dates',()=>{
+ const h=harness();
+ const p=h.detectNightsBridgeColumns([['NBID','Room','Guest Name','Arrival Date','Last Night','Inbound Flight #','Outbound Flight Time'],['11112222','Tibo','Example Guest','2027-05-01','2027-05-02','AB123','10:00']]);
+ assert.equal(p.arrivalDetailsIdx,-1);assert.equal(p.departureDetailsIdx,-1);assert.equal(p.inboundNumberIdx,5);assert.equal(p.outboundTimeIdx,6);assert.equal(p.checkinIdx,3);assert.equal(p.lastNightIdx,4);
+});
+
+test('flight fields in the guest portal use suite-local names and native time inputs',()=>{
+ const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ for(const direction of ['Inbound','Outbound']){
+   assert.match(html,new RegExp('name="'+direction+'FlightUsed" value="Yes"'));
+   assert.match(html,new RegExp('name="'+direction+'FlightUsed" value="No"'));
+   assert.match(html,new RegExp('type="time" name="'+direction+'FlightTime"'));
+   assert.match(html,new RegExp('name="'+direction+'Airline"'));
+   assert.match(html,new RegExp('name="'+direction+'FlightNumber"'));
+ }
+});
+
+test('suite flight import does not combine an existing airline with a time from an unidentified different guest flight',async()=>{
+ const h=harness();
+ const b={nbid:'87654321',checkIn:'2027-12-29',checkOut:'2028-01-01',guestCount:2,suites:[{name:'Tibo',guestCount:2,bedConfig:'King Bed'}]};
+ h.bookings.push(b);
+ h.responses.set(b.nbid+'_Tibo',{Guest1FullName:'Dr Alex Morgan van Dijk',InboundAirline:'Example Airways',InboundFlightUsed:'Yes'});
+ const second=[...sample];second[2]='2';second[3]='Ms';second[4]='Other';second[5]='Guest';second[6]='224';
+ const p=h.detectGuestSheetColumns([[...headers,'Inbound Airline','Inbound Flight Time'],[...sample,'',''],[...second,'','11:25']]);
+ await h.applyLinkedGuestSheet(p,[b]);
+ const r=h.responses.get(b.nbid+'_Tibo');
+ assert.equal(r.InboundAirline,'Example Airways');assert.equal(r.InboundFlightTime,undefined);assert.equal(r.Guest2InboundFlightTime,'11:25');
 });

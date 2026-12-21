@@ -5,7 +5,7 @@ const {evaluateSuiteCompletion: evaluate}=globalThis.KishindoCompletion;
 const suite={name:'Tibo',guestCount:2};
 const booking={checkIn:'2027-04-01',checkOut:'2027-04-03',guestCount:3,suites:[suite,{name:'Ussuri',guestCount:1}]};
 function full(){
-  const form={PrimaryEmail:'guest@example.com',CheckInDate:booking.checkIn,CheckOutDate:booking.checkOut,HasGuest2:'Yes',RoomConfiguration:'Twin Beds',TransportMethod:['Private transfer'],ArrivalDetails:'Transfer pickup 10:00',DepartureDetails:'Return shuttle 09:00',CheckInTime:'14h00',GuestContactNumbers:'+00 123456789'};
+  const form={PrimaryEmail:'guest@example.com',CheckInDate:booking.checkIn,CheckOutDate:booking.checkOut,HasGuest2:'Yes',RoomConfiguration:'Twin Beds',TransportMethod:['Private transfer'],ArrivalDetails:'Transfer pickup 10:00',DepartureDetails:'Return shuttle 09:00',CheckInTime:'14h00',InboundFlightUsed:'No',OutboundFlightUsed:'No',GuestContactNumbers:'+00 123456789'};
   for(let i=1;i<=2;i++)Object.assign(form,{['Guest'+i+'FullName']:'Synthetic Guest '+i,['Guest'+i+'VisitedBefore']:'No',['Guest'+i+'DOB']:'1975-04-03',['Guest'+i+'Nationality']:'Canadian',['Guest'+i+'HasDiet']:'No',['Guest'+i+'HasMed']:'No'});
   return form;
 }
@@ -49,4 +49,23 @@ test('legacy per-guest arrival and departure details count only when supplied fo
  assert.deepEqual(evaluate(booking,suite,form).outstanding.map(x=>x.field),['ArrivalDetails','DepartureDetails']);
  form.Guest2ArrivalDetails='Pickup 09:00';form.Guest2DepartureDetails='Pickup 10:00';
  assert.equal(evaluate(booking,suite,form).status,'Complete');
+});
+
+test('flight confirmation is mandatory, airline and local time required only for flights, number optional',()=>{
+ const form=full();delete form.InboundFlightUsed;delete form.OutboundFlightUsed;
+ assert.deepEqual(evaluate(booking,suite,form).outstanding.map(x=>x.field),['InboundFlightUsed','OutboundFlightUsed']);
+ form.InboundFlightUsed='Yes';form.OutboundFlightUsed='No';
+ assert.deepEqual(evaluate(booking,suite,form).outstanding.map(x=>x.field),['InboundAirline','InboundFlightTime']);
+ form.InboundAirline='Example Airline';form.InboundFlightTime='25:99';
+ assert.deepEqual(evaluate(booking,suite,form).outstanding.map(x=>x.field),['InboundFlightTime']);
+ form.InboundFlightTime='10:20';assert.equal(evaluate(booking,suite,form).status,'Complete');
+ form.OutboundFlightUsed='Yes';form.OutboundAirline='Example Charter';form.OutboundFlightTime='13:15';
+ assert.equal(evaluate(booking,suite,form).status,'Complete');
+});
+
+test('flight times accept Excel local clock fractions and valid time formats',()=>{
+ const norm=globalThis.KishindoCompletion.normalizeFlightTime;
+ assert.equal(norm(10.5/24),'10:30');assert.equal(norm(0),'00:00');
+ assert.equal(norm('10h20'),'10:20');assert.equal(norm('4:15 PM'),'16:15');
+ assert.equal(norm('24:01'),'');assert.equal(norm('TBC'),'');assert.equal(norm(45000),'');
 });
