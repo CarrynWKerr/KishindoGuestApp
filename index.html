@@ -16,7 +16,7 @@
   <meta name="description" content="Kishindo Conservation Reserve — Pre-Arrival Concierge & Guest Experience">
 
   <!-- Stylesheet -->
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=20261221-import2">
 
   <!-- Supabase client and spreadsheet parser -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -623,25 +623,13 @@
               <label class="field-label">If self-driving, city/town of departure</label>
               <input type="text" name="SelfDriveDeparture" placeholder="e.g. Bloemfontein, Cape Town, Johannesburg">
             </div>
-            <div class="field-row-2">
-              <div class="field-group">
-                <label class="field-label">Flight Into Bloemfontein</label>
-                <input type="text" name="FlightInDetails" placeholder="e.g. Airlink 4Z 703 arriving 10h20">
-                <p class="field-helper">Recommended: Airlink 4Z 703, arriving 10h20</p>
-              </div>
-              <div class="field-group">
-                <label class="field-label">Flight Out of Bloemfontein</label>
-                <input type="text" name="FlightOutDetails" placeholder="e.g. Airlink 4Z 712 departing 14h20">
-                <p class="field-helper">Recommended: Airlink 4Z 712, departing 14h20</p>
-              </div>
-            </div>
             <div class="field-group">
-              <label class="field-label">Additional Arrival Information</label>
-              <textarea name="ArrivalDetails" placeholder="Arrival transfers, meeting point or other logistics"></textarea>
+              <label class="field-label">Arrival Information</label>
+              <textarea name="ArrivalDetails" placeholder="Arrival transfers, flight details (if applicable), meeting point and other logistics"></textarea>
             </div>
             <div class="field-group">
               <label class="field-label">Departure Information</label>
-              <textarea name="DepartureDetails" placeholder="Departure transfer or onward travel details"></textarea>
+              <textarea name="DepartureDetails" placeholder="Departure transfer, flight details (if applicable) and onward travel"></textarea>
             </div>
             <div class="field-group">
               <label class="field-label">Approximate Check-in Time <span class="req">*</span></label>
@@ -802,6 +790,6 @@
   </main>
 
   <!-- Application Logic -->
-  <script src="app.js"></script>
+  <script src="app.js?v=20261221-import2"></script>
 </body>
 </html>

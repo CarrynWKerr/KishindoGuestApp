@@ -873,3 +873,31 @@ textarea {
   .card-white, .suite-hero-card { box-shadow: none; border: 1px solid #CCC; page-break-inside: avoid; }
   .banner-card, .suite-banner { background: #EEE !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+
+/* Keep import results visible during large spreadsheet uploads. */
+.nb-import-footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--bg-white);
+  padding: 12px 0 4px;
+  border-top: 1px solid var(--border-light);
+  z-index: 2;
+}
+#nb_import_status {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 30vh;
+  overflow-y: auto;
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  background: var(--sand-light);
+  border-left: 3px solid var(--olive-sage);
+}
+#nb_import_status[data-kind="error"], #nb_import_status[data-kind="warning"] {
+  border-left-color: var(--error-rust);
+  color: var(--charcoal-dark);
+}
+#nb_import_button:disabled { opacity: .65; cursor: wait; }
