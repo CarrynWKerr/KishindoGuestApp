@@ -1451,13 +1451,22 @@
   }
 
   async function openBookingDetail(nbid) {
-    State.selectedBookingNBID = nbid;
     const booking = State.staffBookings.find(b => String(b.nbid) === String(nbid));
     if (!booking) return;
+    State.selectedBookingNBID = nbid;
+    const loadID=State.staffDetailLoad=(State.staffDetailLoad||0)+1;
+    const isCurrent=()=>State.staffDetailLoad===loadID && String(State.selectedBookingNBID)===String(nbid);
+    const panel=document.getElementById('bookingOutstandingPanel');
+    if(panel)panel.innerHTML='<p class="outstanding-message" role="status">Checking outstanding guest information…</p>';
+    // Never leave the previous reservation's guest details visible during loading.
+    for(const id of ['opsSummaryOutput','emailPreviewOutput','roomingDetailsContainer']){
+      const el=document.getElementById(id);if(el)el.textContent='';
+    }
 
     document.getElementById('staffDashboardMain').style.display = 'none';
     const detailEl = document.getElementById('staffBookingDetail');
     detailEl.style.display = 'block';
+    window.scrollTo?.(0,0);
 
     document.getElementById('detailNbidTitle').textContent = `Booking NBID ${booking.nbid}${booking.customerNumber ? ` (Client #${booking.customerNumber})` : ''} — ${booking.contactName}`;
     document.getElementById('detailStayInfo').textContent = `${formatDate(booking.checkIn)} to ${formatDate(booking.checkOut)} (${booking.nights} nights) · ${booking.guestCount} Guests · ${booking.bookingType}${booking.customerNumber ? ` · Client No: ${booking.customerNumber}` : ''}`;
@@ -1522,15 +1531,32 @@
       const role = typeof DataStore.getUserRole === 'function'
         ? await DataStore.getUserRole()
         : (window.KishindoApp.currentStaffRole || 'staff');
+      if(!isCurrent())return;
       deleteBtn.style.display = role === 'admin' ? 'inline-block' : 'none';
     }
 
-    // Load responses for all assigned suites
-    const responses = [];
-    for (const s of (booking.suites || [])) {
-      const r = await DataStore.getResponse(booking.nbid, s.name);
-      if (r) responses.push({...r,suite:s.name});
+    // Retrieve the latest answers, not a previous dashboard snapshot.
+    let responses;
+    try{
+      responses=(await Promise.all((booking.suites||[]).map(async suite=>{
+        const response=await DataStore.getResponse(booking.nbid,suite.name);
+        return response?{...response,suite:suite.name}:null;
+      }))).filter(Boolean);
+    }catch(error){
+      if(!isCurrent())return;
+      if(panel)panel.innerHTML='<p class="outstanding-message" role="alert">Guest information could not be loaded. <button type="button" class="btn btn-outline btn-sm" data-retry-outstanding>Retry</button></p>';
+      panel?.querySelector('[data-retry-outstanding]')?.addEventListener('click',()=>openBookingDetail(nbid));
+      console.error('[Kishindo] Booking guest information could not be loaded:',error?.message||'Database error');
+      return;
     }
+    if(!isCurrent())return;
+    renderBookingOutstanding(booking,responses);
+    // Refresh the dashboard badges against exactly the answers checked here.
+    State.staffCompletion ||= new Map();
+    for(const suite of booking.suites||[]){
+      State.staffCompletion.set(exportPairKey(booking.nbid,suite.name),evaluateSuiteCompletion(booking,suite,responses.find(r=>r.suite===suite.name)));
+    }
+    renderBookingsList(State.staffBookings);
 
     // Render Ops Summary
     const summaryText = buildOperationsSummary(booking, responses);
@@ -1551,7 +1577,46 @@
     renderRoomingDetailCards(booking, responses);
   }
 
+  function renderBookingOutstanding(booking,responses) {
+    const panel=document.getElementById('bookingOutstandingPanel');
+    if(!panel)return;
+    const suites=(booking.suites||[]).map(suite=>{
+      const response=responses.find(r=>r.suite===suite.name)||null;
+      return {suite,response,completion:evaluateSuiteCompletion(booking,suite,response)};
+    });
+    const total=suites.reduce((sum,s)=>sum+s.completion.outstanding.length,0);
+    const incomplete=suites.filter(s=>s.completion.outstanding.length).length;
+    if(!suites.length){
+      panel.innerHTML='<div class="outstanding-heading"><h3>Outstanding guest information</h3></div><p class="outstanding-message">No suites allocated.</p>';
+      return;
+    }
+    const header=`<div class="outstanding-heading"><h3>Outstanding guest information</h3><span class="${total?'outstanding-total':'badge-status badge-complete'}">${total?`${total} outstanding field${total===1?'':'s'} · ${incomplete} of ${suites.length} suite${suites.length===1?'':'s'}`:'All mandatory information complete'}</span></div>`;
+    panel.innerHTML=header+suites.map(({suite,response,completion})=>{
+      const name=escapeImportHtml(suite.name);
+      const count=completion.outstanding.length;
+      const statusClass=completion.status==='Complete'?'badge-complete':completion.status==='Partial'?'badge-partial':'badge-pending';
+      const title=`<span class="outstanding-suite-title"><span>${name}</span><span class="badge-status ${statusClass}">${completion.status}${count?' · '+count+' outstanding':''}</span></span>`;
+      if(!count)return `<div class="outstanding-suite outstanding-suite-complete">${title}</div>`;
+      const groups=new Map();
+      for(const item of completion.outstanding){
+        const key=item.guest||0;
+        if(!groups.has(key))groups.set(key,[]);
+        groups.get(key).push(item.label.replace(/^Guest \d+:\s*/,''));
+      }
+      const groupsHtml=[...groups.entries()].sort(([a],[b])=>a-b).map(([guest,labels])=>{
+        let person=guest?`Guest ${guest}`:'Suite / shared information';
+        if(guest){
+          const savedName=response?.[`Guest${guest}FullName`]||[response?.[`Guest${guest}FirstName`],response?.[`Guest${guest}Surname`]].filter(Boolean).join(' ');
+          if(savedName)person+=' — '+savedName;
+        }
+        return `<div class="outstanding-group"><h4>${escapeImportHtml(person)} · ${labels.length} outstanding</h4><ul>${labels.map(label=>`<li>${escapeImportHtml(label)}</li>`).join('')}</ul></div>`;
+      }).join('');
+      return `<details class="outstanding-suite" open><summary>${title}</summary><div class="outstanding-groups">${groupsHtml}</div></details>`;
+    }).join('');
+  }
+
   function closeBookingDetail() {
+    State.staffDetailLoad=(State.staffDetailLoad||0)+1;
     document.getElementById('staffBookingDetail').style.display = 'none';
     document.getElementById('staffDashboardMain').style.display = 'block';
   }
@@ -1803,7 +1868,7 @@ https://kishindowild.com/`;
           </div>
           <div class="card-body">
             <p><strong>Form status:</strong> ${completion.status}${completion.outstanding.length?` · ${completion.outstanding.length} outstanding`:''}</p>
-            ${completion.outstanding.length?`<details open style="margin:8px 0 14px;"><summary style="font-weight:600;color:var(--brand-ochre);cursor:pointer;">Outstanding mandatory information</summary><ul style="font-size:13px;margin:8px 0 0 20px;">${completion.outstanding.map(item=>`<li>${escapeImportHtml(item.label)}</li>`).join('')}</ul></details>`:''}
+            ${completion.outstanding.length?`<details style="margin:8px 0 14px;"><summary style="font-weight:600;color:var(--brand-ochre);cursor:pointer;">Outstanding mandatory information</summary><ul style="font-size:13px;margin:8px 0 0 20px;">${completion.outstanding.map(item=>`<li>${escapeImportHtml(item.label)}</li>`).join('')}</ul></details>`:''}
             <p><strong>Guests:</strong> ${guestsSummary}</p>
             ${contactLine ? `<p><strong>Guest Contact:</strong> ${escapeImportHtml(contactLine)}</p>` : ''}
             <p><strong>Dietary:</strong> ${dietList.length ? escapeImportHtml(dietList.join('; ')) : (Array.from({length:completion.guestCount},(_,i)=>resp[`Guest${i+1}HasDiet`]).every(v=>v==='No') ? 'None declared' : 'Not yet confirmed')}</p>
@@ -4515,6 +4580,7 @@ Some earlier records may already have been saved. Correct the issue, then retry 
       State.activeSession = null;
       State.formData = {};
       State.staffBookings=[];
+      State.staffDetailLoad=(State.staffDetailLoad||0)+1;
       State.staffCompletion=new Map();
       State.showMissingFields=false;
       resetGuestFormFields();

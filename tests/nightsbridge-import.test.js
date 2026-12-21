@@ -9,7 +9,7 @@ function harness(options = {}) {
   const doc = { addEventListener() {}, getElementById: () => null };
   const window = { location: { hostname: 'localhost', origin: 'https://test.example', pathname: '/admin' } };
   const source = readFileSync(new URL('../common/completion.js', import.meta.url), 'utf8') + "\n" + readFileSync(new URL('../app.js', import.meta.url), 'utf8').replace(/\}\)\(\);\s*$/, `
-    window.__test = { detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview, buildOperationsSummary, renderRoomingDetailCards, buildImportRoster, resetGuestFormFields, fillImportField, fillMissingStay, generatePin, suitePinInventory, allocateSuitePins, duplicateSuitePinGroups, buildFullExport, createFullExportWorkbook, downloadJSON };
+    window.__test = { detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview, buildOperationsSummary, renderRoomingDetailCards, renderBookingOutstanding, buildImportRoster, resetGuestFormFields, fillImportField, fillMissingStay, generatePin, suitePinInventory, allocateSuitePins, duplicateSuitePinGroups, buildFullExport, createFullExportWorkbook, downloadJSON };
     loadStaffDashboard = async () => { State.staffBookings = await DataStore.getBookings(); };
     closeNightsBridgeModal = () => {};
   })();`);
@@ -845,4 +845,94 @@ test('suite flight import does not combine an existing airline with a time from 
  await h.applyLinkedGuestSheet(p,[b]);
  const r=h.responses.get(b.nbid+'_Tibo');
  assert.equal(r.InboundAirline,'Example Airways');assert.equal(r.InboundFlightTime,undefined);assert.equal(r.Guest2InboundFlightTime,'11:25');
+});
+
+function completeOneGuestForm(){
+ return {PrimaryEmail:'guest@example.com',CheckInDate:'2027-04-01',CheckOutDate:'2027-04-03',Guest1FullName:'Guest Example',Guest1VisitedBefore:'No',Guest1DOB:'1970-01-01',Guest1Nationality:'Canadian',Guest1HasDiet:'No',Guest1HasMed:'No',RoomConfiguration:'King Bed',TransportMethod:['Transfer'],ArrivalDetails:'Transfer 10:00',DepartureDetails:'Return 09:00',CheckInTime:'14h00',InboundFlightUsed:'No',OutboundFlightUsed:'No',GuestContactNumbers:'000 000 0000'};
+}
+
+test('booking-level checklist groups the exact outstanding fields by suite, named guest and shared fields',()=>{
+ const h=harness();
+ const b={nbid:'11112222',checkIn:'2027-04-01',checkOut:'2027-04-03',guestCount:3,suites:[{name:'Tibo',guestCount:1},{name:'Ussuri',guestCount:2}]};
+ const complete={...completeOneGuestForm(),suite:'Tibo'};
+ const partial={...completeOneGuestForm(),suite:'Ussuri',Guest2FullName:'Other <Guest>',Guest2VisitedBefore:'No',Guest2HasDiet:'No',Guest2HasMed:'No',InboundFlightUsed:'Yes',InboundAirline:'Example Airline'};
+ const panel={innerHTML:''};h.doc.getElementById=()=>panel;
+ h.renderBookingOutstanding(b,[complete,partial]);
+ assert.match(panel.innerHTML,/3 outstanding fields · 1 of 2 suites/);
+ assert.match(panel.innerHTML,/Tibo<\/span><span class="badge-status badge-complete">Complete/);
+ assert.match(panel.innerHTML,/Ussuri<\/span><span class="badge-status badge-partial">Partial · 3 outstanding/);
+ assert.match(panel.innerHTML,/Guest 2 — Other &lt;Guest&gt; · 2 outstanding/);
+ assert.match(panel.innerHTML,/<li>date of birth<\/li>/);
+ assert.match(panel.innerHTML,/<li>nationality<\/li>/);
+ assert.match(panel.innerHTML,/Suite \/ shared information · 1 outstanding/);
+ assert.match(panel.innerHTML,/<li>Inbound scheduled arrival time<\/li>/);
+ assert.doesNotMatch(panel.innerHTML,/<details class="outstanding-suite"(?! open)/);
+});
+
+test('booking checklist shows complete, pending and no-suite states without treating them as the same',()=>{
+ const h=harness(),panel={innerHTML:''};h.doc.getElementById=()=>panel;
+ const b={checkIn:'2027-04-01',checkOut:'2027-04-03',guestCount:1,suites:[{name:'Tibo',guestCount:1}]};
+ h.renderBookingOutstanding(b,[{...completeOneGuestForm(),suite:'Tibo'}]);
+ assert.match(panel.innerHTML,/All mandatory information complete/);
+ assert.doesNotMatch(panel.innerHTML,/<ul>/);
+ h.renderBookingOutstanding(b,[]);
+ assert.match(panel.innerHTML,/Pending · \d+ outstanding/);
+ assert.match(panel.innerHTML,/Guest 1 · \d+ outstanding/);
+ h.renderBookingOutstanding({...b,suites:[]},[]);
+ assert.match(panel.innerHTML,/No suites allocated/);
+ assert.doesNotMatch(panel.innerHTML,/All mandatory information complete/);
+});
+
+test('all staff routes place the checklist above the operations summary and email dispatcher',()=>{
+ for(const page of ['admin.html','administrator.html','staff.html']){
+  const html=readFileSync(new URL('../'+page,import.meta.url),'utf8');
+  const panel=html.indexOf('id="bookingOutstandingPanel"');
+  assert.ok(panel>html.indexOf('id="staffBookingDetail"'));
+  assert.ok(panel<html.indexOf('id="opsSummaryOutput"'));
+  assert.ok(panel<html.indexOf('id="emailPreviewOutput"'));
+ }
+});
+
+test('opening a booking loads fresh answers and prevents a slow old booking from replacing the new checklist',async()=>{
+ const h=harness();
+ const a={nbid:'11112222',contactName:'First Booking',checkIn:'2027-04-01',checkOut:'2027-04-03',guestCount:1,suites:[{name:'Tibo',guestCount:1}]};
+ const b={...a,nbid:'11113333',contactName:'Second Booking',suites:[{name:'Ussuri',guestCount:1}]};
+ h.State.staffBookings=[a,b];
+ const els=new Map();
+ h.doc.getElementById=id=>{
+   if(!els.has(id))els.set(id,{textContent:'',innerHTML:'',style:{},querySelectorAll:()=>[],querySelector:()=>null});
+   return els.get(id);
+ };
+ h.doc.querySelectorAll=()=>[];
+ let firstResolve;
+ h.DataStore.getResponse=(id,suite)=>id===a.nbid?new Promise(resolve=>{firstResolve=resolve;}):Promise.resolve({...completeOneGuestForm(),Guest1Nationality:'',suite});
+ const openingFirst=h.app.openBookingDetail(a.nbid);
+ await Promise.resolve();
+ assert.match(els.get('bookingOutstandingPanel').innerHTML,/Checking outstanding/);
+ await h.app.openBookingDetail(b.nbid);
+ assert.match(els.get('bookingOutstandingPanel').innerHTML,/Ussuri/);
+ assert.match(els.get('bookingOutstandingPanel').innerHTML,/nationality/);
+ assert.doesNotMatch(els.get('bookingOutstandingPanel').innerHTML,/Tibo/);
+ firstResolve({...completeOneGuestForm(),suite:'Tibo'});
+ await openingFirst;
+ assert.match(els.get('bookingOutstandingPanel').innerHTML,/Ussuri/);
+ assert.doesNotMatch(els.get('bookingOutstandingPanel').innerHTML,/Tibo/);
+ assert.equal(h.State.staffCompletion.get(JSON.stringify([b.nbid,'Ussuri'])).outstanding.length,1);
+});
+
+test('booking response-load error gives an explicit retry instead of an incorrect completion claim',async()=>{
+ const h=harness(),b={nbid:'11112222',contactName:'Test Booking',checkIn:'2027-04-01',checkOut:'2027-04-03',guestCount:1,suites:[{name:'Tibo',guestCount:1}]};
+ h.State.staffBookings=[b];
+ const els=new Map();
+ h.doc.getElementById=id=>{
+   if(!els.has(id))els.set(id,{textContent:'previous',innerHTML:'',style:{},querySelectorAll:()=>[],querySelector:()=>null});
+   return els.get(id);
+ };
+ h.doc.querySelectorAll=()=>[];
+ h.DataStore.getResponse=async()=>{throw Error('Synthetic connection failure');};
+ await h.app.openBookingDetail(b.nbid);
+ assert.match(els.get('bookingOutstandingPanel').innerHTML,/Guest information could not be loaded/);
+ assert.match(els.get('bookingOutstandingPanel').innerHTML,/Retry/);
+ assert.equal(els.get('opsSummaryOutput').textContent,'');
+ assert.equal(els.get('roomingDetailsContainer').textContent,'');
 });

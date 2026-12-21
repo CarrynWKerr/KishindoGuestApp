@@ -16,7 +16,7 @@
   <meta name="description" content="Kishindo Conservation Reserve — Lodge Anchor Operations & Administration">
 
   <!-- Stylesheet -->
-  <link rel="stylesheet" href="styles.css?v=20261221-flight-details">
+  <link rel="stylesheet" href="styles.css?v=20261221-booking-checklist">
 
   <!-- Supabase client & SheetJS -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -161,6 +161,9 @@
           <div class="card-body">
             <p id="detailStayInfo" style="font-size:14px; color:var(--charcoal-muted); margin-bottom: 10px;"></p>
             <p id="detailAuditTrail" style="display:none; font-size:11px; color:var(--charcoal-muted); margin-bottom: 18px; letter-spacing:0.04em;"></p>
+
+            <!-- Completion checklist: available immediately when the booking opens. -->
+            <section id="bookingOutstandingPanel" class="booking-outstanding" aria-label="Outstanding guest information" aria-live="polite"></section>
 
             <!-- Agent & Contact Info Callout -->
             <div id="detailAgentContactBox" style="display:none;background:var(--sand-light);border-left:3px solid var(--brand-ochre);padding:12px 18px;margin-bottom:24px;border-radius:var(--radius-sm);font-size:13px;">
@@ -778,6 +781,6 @@
 
   <!-- Application Engine -->
   <script src="common/completion.js?v=20261221-flight-details"></script>
-  <script src="app.js?v=20261221-flight-details"></script>
+  <script src="app.js?v=20261221-booking-checklist"></script>
 </body>
 </html>
