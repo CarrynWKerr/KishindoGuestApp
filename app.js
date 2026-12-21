@@ -713,6 +713,9 @@
     }
 
     let found = null;
+    clearGuestAutosaveTimer();
+    State.guestAutosaveAgain=false;
+    State.guestDraftVersion=0;
     DataStore.guestSession = false;
     DataStore.guestToken = null;
     State.activeSession = null;
@@ -914,6 +917,7 @@
     evaluateVisibleSections();
     State.currentSectionIndex = 0;
     State.showMissingFields=State.formData.Status==='Partial';
+    setGuestSavePill('Changes save automatically');
     populateFormFields();
     syncConditionalFieldVisibility();
     renderCurrentSection();
@@ -922,10 +926,9 @@
 
   function renderCurrentSection() {
     evaluateVisibleSections();
-    if (State.currentSectionIndex >= State.visibleSections.length) {
-      completeFormSubmission();
-      return;
-    }
+    // Only the final-page button submits; recalculating conditional sections
+    // must not implicitly submit a form.
+    State.currentSectionIndex=Math.max(0,Math.min(State.currentSectionIndex,State.visibleSections.length-1));
 
     const currentSec = State.visibleSections[State.currentSectionIndex];
     document.querySelectorAll('.step-container').forEach(el => el.classList.remove('active'));
@@ -950,20 +953,68 @@
     const nextBtn = document.getElementById('formNextBtn');
     const isLast = State.currentSectionIndex === State.visibleSections.length - 1;
     nextBtn.textContent = isLast ? 'Save & Submit' : 'Continue →';
-    const saveNow=document.getElementById('formSaveNowBtn');
-    if(saveNow)saveNow.hidden=isLast;
 
     window.scrollTo(0, 0);
   }
 
+  function setGuestSavePill(message,title='') {
+    const pill=document.getElementById('autosavePill');
+    if(pill){pill.textContent=message;pill.title=title;}
+  }
+
+  function clearGuestAutosaveTimer() {
+    if(State.guestAutosaveTimer!=null)clearTimeout(State.guestAutosaveTimer);
+    State.guestAutosaveTimer=null;
+  }
+
+  function scheduleGuestAutosave() {
+    if(!State.activeSession||State.currentScreen!=='guestFormScreen'||State.guestSaving)return;
+    clearGuestAutosaveTimer();
+    State.guestDraftVersion=(State.guestDraftVersion||0)+1;
+    setGuestSavePill('Saving…');
+    const session=State.activeSession;
+    // Debounce typing so we save drafts without sending a request per keystroke.
+    State.guestAutosaveTimer=setTimeout(()=>{
+      State.guestAutosaveTimer=null;
+      if(State.activeSession===session)void runGuestAutosave();
+    },750);
+  }
+
+  async function runGuestAutosave() {
+    if(!State.activeSession||State.currentScreen!=='guestFormScreen'||State.guestSaving)return;
+    if(State.guestAutosavePromise){State.guestAutosaveAgain=true;return State.guestAutosavePromise;}
+    const session=State.activeSession;
+    const saving=saveCurrentStepFields().catch(error=>{
+      if(State.activeSession===session)showAutosaveError(error);
+    });
+    State.guestAutosavePromise=saving;
+    try{await saving;}
+    finally{
+      if(State.guestAutosavePromise===saving)State.guestAutosavePromise=null;
+      const again=State.guestAutosaveAgain;
+      State.guestAutosaveAgain=false;
+      if(again&&State.activeSession===session&&!State.guestSaving&&State.guestAutosaveTimer==null)void runGuestAutosave();
+    }
+  }
+
   async function runGuestFormAction(action) {
-    if(State.guestSaving)return;
+    if(State.guestSaving)return false;
     State.guestSaving=true;
-    const buttons=['formNextBtn','formPrevBtn','formSaveNowBtn'].map(id=>document.getElementById(id)).filter(Boolean);
+    clearGuestAutosaveTimer();
+    State.guestAutosaveAgain=false;
+    const active=document.querySelector('.step-container.active');
+    if(active)active.inert=true;
+    const buttons=['formNextBtn','formPrevBtn'].map(id=>document.getElementById(id)).filter(Boolean);
     buttons.forEach(button=>button.disabled=true);
-    try{await action();}
-    catch(error){showAutosaveError(error);alert(error?.message||'Your answers could not be saved. Please retry.');}
-    finally{State.guestSaving=false;buttons.forEach(button=>button.disabled=false);}
+    try{
+      // Serialize saves: a background request must finish before a newer
+      // response is written or the user proceeds to another section.
+      if(State.guestAutosavePromise)await State.guestAutosavePromise;
+      await action();
+      return true;
+    }
+    catch(error){showAutosaveError(error);alert(error?.message||'Your answers could not be saved. Please retry.');return false;}
+    finally{if(active)active.inert=false;State.guestSaving=false;buttons.forEach(button=>button.disabled=false);}
   }
 
   async function nextFormStep() {
@@ -978,10 +1029,6 @@
         renderCurrentSection();
       }
     });
-  }
-
-  async function submitFormNow() {
-    return runGuestFormAction(completeFormSubmission);
   }
 
   async function prevFormStep() {
@@ -1180,10 +1227,14 @@
       }
     });
 
-    // Autosave to storage
+    // Save a stable copy of the draft without blocking on mandatory answers.
     if (State.activeSession && shouldSave) {
+      const session=State.activeSession,revision=State.guestDraftVersion||0;
       const completion=currentGuestCompletion();
-      const saved=await DataStore.saveResponse(State.activeSession.nbid,State.activeSession.suite,State.formData,completion.status==='Complete');
+      const draft=JSON.parse(JSON.stringify(State.formData));
+      const saved=await DataStore.saveResponse(session.nbid,session.suite,draft,completion.status==='Complete');
+      // A response from an older draft cannot make newer unsaved text appear saved.
+      if(State.activeSession!==session||(State.guestDraftVersion||0)!==revision)return;
       State.formData.Status=saved?.completion?.status || completion.status;
       if(State.showMissingFields) showGuestOutstanding(saved?.completion || completion);
       if(saved?.notificationWarning)showAutosaveError({saved:true,message:saved.notificationWarning});
@@ -1201,11 +1252,7 @@
   }
 
   function flashAutosave() {
-    const pill = document.getElementById('autosavePill');
-    if (pill) {
-      pill.textContent = '✓ Saved';
-      setTimeout(() => { pill.textContent = 'Autosaving…'; }, 1800);
-    }
+    setGuestSavePill('✓ Saved');
   }
 
   function syncConditionalFieldVisibility() {
@@ -1302,14 +1349,15 @@
       if(!groups.has(item.section))groups.set(item.section,[]);
       groups.get(item.section).push(item.label);
     }
-    panel.innerHTML=`<strong>Still to complete (${completion.outstanding.length})</strong><p style="font-size:13px;margin:6px 0;">You can submit now. Complete these outstanding items whenever the information becomes available.</p>`+
+    panel.innerHTML=`<strong>Still to complete (${completion.outstanding.length})</strong><p style="font-size:13px;margin:6px 0;">You can continue and submit at the end with the information you have. Return later to complete these outstanding items.</p>`+
       [...groups.entries()].map(([section,items])=>`<div style="margin-top:8px;font-size:13px;"><button type="button" class="btn btn-outline btn-sm" data-missing-section="${escapeImportHtml(section)}">Review ${escapeImportHtml(ALL_SECTIONS.find(s=>s.id===section)?.title||'details')}</button><ul style="margin:4px 0 0 20px;">${items.map(label=>`<li>${escapeImportHtml(label)}</li>`).join('')}</ul></div>`).join('');
     panel.querySelectorAll('[data-missing-section]').forEach(button=>button.addEventListener('click',async()=>{
-      if(State.guestSaving)return;
-      try{await saveCurrentStepFields();}catch(error){showAutosaveError(error);return;}
-      evaluateVisibleSections();
-      const index=State.visibleSections.findIndex(s=>s.id===button.dataset.missingSection);
-      if(index>=0){State.currentSectionIndex=index;renderCurrentSection();}
+      await runGuestFormAction(async()=>{
+        await saveCurrentStepFields();
+        evaluateVisibleSections();
+        const index=State.visibleSections.findIndex(s=>s.id===button.dataset.missingSection);
+        if(index>=0){State.currentSectionIndex=index;renderCurrentSection();}
+      });
     }));
   }
 
@@ -2278,6 +2326,21 @@ https://kishindowild.com/`;
       });
     });
 
+    // Only the guest form autosaves; staff forms are never submitted by typing.
+    const guestForm=document.getElementById('guestFormScreen');
+    const onGuestEdit=event=>{
+      if(event.target.matches?.('input, textarea, select')&&event.target.closest('.step-container.active'))scheduleGuestAutosave();
+    };
+    guestForm?.addEventListener('input',onGuestEdit);
+    guestForm?.addEventListener('change',onGuestEdit);
+    // Try to flush a queued draft if the guest switches tabs before the debounce.
+    document.addEventListener('visibilitychange',()=>{
+      if(document.visibilityState==='hidden'&&State.guestAutosaveTimer!=null){
+        clearGuestAutosaveTimer();
+        void runGuestAutosave();
+      }
+    });
+
     // Option cards selection
     document.addEventListener('click', (e) => {
       const card = e.target.closest('.option-card');
@@ -2310,6 +2373,7 @@ https://kishindowild.com/`;
         if (e.target !== cb) cb.checked = !cb.checked;
         card.classList.toggle('selected', cb.checked);
       }
+      if(card.closest('#guestFormScreen .step-container.active'))scheduleGuestAutosave();
     });
 
     // Check if running on staff.html portal
@@ -3995,7 +4059,6 @@ Some earlier records may already have been saved. Correct the issue, then retry 
     handleStaffLogin,
     startGuestForm,
     nextFormStep,
-    submitFormNow,
     prevFormStep,
     openBookingDetail,
     closeBookingDetail,
@@ -4599,6 +4662,12 @@ Some earlier records may already have been saved. Correct the issue, then retry 
       alert(`Booking ${nbid} created with suites: ${suites.map(s => s.name + ' (PIN: ' + s.pin + ')').join(', ')}`);
     },
     async logout() {
+      if(State.activeSession&&State.currentScreen==='guestFormScreen'){
+        // Flush the current page before deleting the guest session/token.
+        if(!await runGuestFormAction(()=>saveCurrentStepFields()))return;
+      }
+      clearGuestAutosaveTimer();
+      State.guestAutosaveAgain=false;
       State.activeSession = null;
       State.formData = {};
       State.staffBookings=[];

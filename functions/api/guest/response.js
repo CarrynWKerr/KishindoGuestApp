@@ -47,7 +47,7 @@ export async function onRequestPost({ request, env }) {
     const isComplete = completion.status === 'Complete';
     const result = await saveGuestResponse(supabase, session, response, isComplete);
     let notificationSent = false;
-    if (env.RESEND_API_KEY && env.RESEND_FROM_EMAIL) {
+    if (data.submitted === true && env.RESEND_API_KEY && env.RESEND_FROM_EMAIL) {
       try {
         await sendGuestEditNotification(env, {
           nbid: session.nbid,
@@ -66,7 +66,7 @@ export async function onRequestPost({ request, env }) {
           notificationWarning: 'Your answers were saved, but the email notification to Reservations could not be delivered. You can contact the lodge if needed.'
         });
       }
-    } else {
+    } else if (data.submitted === true) {
       console.info('[guest-api] saved guest response without email notification; Resend is not configured');
     }
     return jsonResponse({ ok: true, updatedAt: result.updatedAt, notificationSent, completion });

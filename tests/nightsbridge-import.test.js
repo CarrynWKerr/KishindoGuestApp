@@ -9,11 +9,11 @@ function harness(options = {}) {
   const doc = { addEventListener() {}, getElementById: () => null };
   const window = { location: { hostname: 'localhost', origin: 'https://test.example', pathname: '/admin' },scrollTo(){} };
   const source = readFileSync(new URL('../common/completion.js', import.meta.url), 'utf8') + "\n" + readFileSync(new URL('../app.js', import.meta.url), 'utf8').replace(/\}\)\(\);\s*$/, `
-    window.__test = { detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview, buildOperationsSummary, renderRoomingDetailCards, renderBookingOutstanding, buildImportRoster, resetGuestFormFields, fillImportField, fillMissingStay, generatePin, suitePinInventory, allocateSuitePins, duplicateSuitePinGroups, buildFullExport, createFullExportWorkbook, downloadJSON };
+    window.__test = { detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview, buildOperationsSummary, renderRoomingDetailCards, renderBookingOutstanding, scheduleGuestAutosave, runGuestAutosave, buildImportRoster, resetGuestFormFields, fillImportField, fillMissingStay, generatePin, suitePinInventory, allocateSuitePins, duplicateSuitePinGroups, buildFullExport, createFullExportWorkbook, downloadJSON };
     loadStaffDashboard = async () => { State.staffBookings = await DataStore.getBookings(); };
     closeNightsBridgeModal = () => {};
   })();`);
-  vm.runInNewContext(source, {window, document: doc, console, URL, crypto: options.crypto || globalThis.crypto, confirm: options.confirm || (()=>false), alert: m => notices.push(m), localStorage: {getItem: k=>storage.get(k), setItem: (k,v)=>storage.set(k,v)}});
+  vm.runInNewContext(source, {window, document: doc, console, URL, setTimeout:options.setTimeout||setTimeout, clearTimeout:options.clearTimeout||clearTimeout, crypto: options.crypto || globalThis.crypto, confirm: options.confirm || (()=>false), alert: m => notices.push(m), localStorage: {getItem: k=>storage.get(k), setItem: (k,v)=>storage.set(k,v)}});
   const h = window.__test;
   const bookings = [], responses = new Map();
   h.DataStore.getBookings = async () => bookings;
@@ -938,13 +938,13 @@ test('booking response-load error gives an explicit retry instead of an incorrec
 });
 
 function guestFormHarness(form={}){
- const h=harness(),elements=new Map(),saves=[];
+ const timers=new Map();let timerID=0;
+ const h=harness({setTimeout:(callback,ms)=>{const id=++timerID;timers.set(id,{callback,ms});return id;},clearTimeout:id=>timers.delete(id)}),elements=new Map(),saves=[];
  const booking={nbid:'11112222',checkIn:'2027-04-01',checkOut:'2027-04-03',guestCount:1,suites:[{name:'Tibo',guestCount:1}]};
  h.State.activeSession={nbid:booking.nbid,suite:'Tibo',booking};
  h.State.formData={...form};h.State.currentScreen='guestFormScreen';
  const element=()=>({style:{},classList:{add(){},remove(){},toggle(){}},innerHTML:'',textContent:'',hidden:false,disabled:false,querySelectorAll:()=>[],querySelector:()=>null});
  h.doc.getElementById=id=>{
-   if(id==='autosavePill')return null;
    if(!elements.has(id))elements.set(id,element());
    return elements.get(id);
  };
@@ -956,22 +956,38 @@ function guestFormHarness(form={}){
    h.responses.set(nbid+'_'+suite,{...data,Status:isComplete?'Complete':'Partial'});
    return {...data,Status:isComplete?'Complete':'Partial'};
  };
- return {h,elements,saves,active,booking};
+ const fireTimers=()=>{const pending=[...timers.values()];timers.clear();pending.forEach(x=>x.callback());};
+ return {h,elements,saves,active,booking,timers,fireTimers};
 }
 
-test('Save & Submit from an early step accepts missing mandatory fields and confirms partial submission',async()=>{
- const {h,elements,saves}=guestFormHarness({Guest1FullName:'Example Guest',CheckInDate:'2027-04-01',CheckOutDate:'2027-04-03'});
- await h.app.submitFormNow();
+test('typing autosaves without advancing or submitting, and a short series of keystrokes is debounced',async()=>{
+ const {h,elements,saves,active,timers,fireTimers}=guestFormHarness({});
+ const input={name:'PrimaryEmail',value:'e'};
+ active.querySelectorAll=selector=>selector.startsWith('input[type="text"]')?[input]:[];
+ h.scheduleGuestAutosave();
+ input.value='example@example.com';h.scheduleGuestAutosave();
+ assert.equal(saves.length,0);
+ assert.equal(timers.size,1);
+ assert.equal([...timers.values()][0].ms,750);
+ assert.equal(elements.get('autosavePill').textContent,'Saving…');
+ fireTimers();
+ await h.State.guestAutosavePromise;
  assert.equal(saves.length,1);
+ assert.equal(saves[0].data.PrimaryEmail,'example@example.com');
  assert.equal(saves[0].isComplete,false);
- assert.equal(saves[0].submitted,true);
- assert.equal(h.State.formData.Status,'Partial');
- assert.equal(h.State.currentScreen,'guestCompleteScreen');
- assert.equal(elements.get('guestSubmissionHeading').textContent,'Your Information Has Been Saved');
- assert.match(elements.get('guestSubmissionStatus').textContent,/Submitted · \d+ outstanding fields/);
- assert.match(elements.get('guestSubmissionMessage').textContent,/suite PIN/);
- assert.match(elements.get('completionMissingPanel').innerHTML,/You can submit now/);
- assert.equal(h.responses.get('11112222_Tibo').Guest1FullName,'Example Guest');
+ assert.equal(saves[0].submitted,false);
+ assert.equal(h.State.currentSectionIndex,0);
+ assert.equal(h.State.currentScreen,'guestFormScreen');
+ assert.equal(elements.get('autosavePill').textContent,'✓ Saved');
+});
+
+test('only the final step has Save & Submit; intermediate steps have Continue and no submit button',()=>{
+ const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ assert.doesNotMatch(html,/formSaveNowBtn|submitFormNow/);
+ const {h,elements}=guestFormHarness({Status:'Partial'});
+ h.app.startGuestForm();
+ assert.equal(elements.get('formNextBtn').textContent,'Continue →');
+ assert.equal(h.app.submitFormNow,undefined);
 });
 
 test('Continue advances past an unanswered mandatory field and autosaves without submitting',async()=>{
@@ -993,8 +1009,11 @@ test('final step submits partially completed form and completed form separately'
  assert.equal(h.State.currentScreen,'guestCompleteScreen');
  assert.equal(saves[0].isComplete,false);
  assert.equal(saves[0].submitted,true);
+ assert.match(elements.get('guestSubmissionStatus').textContent,/Submitted · \d+ outstanding fields/);
+ assert.match(elements.get('guestSubmissionMessage').textContent,/suite PIN/);
  h.State.formData=completeOneGuestForm();
- await h.app.submitFormNow();
+ h.State.currentSectionIndex=12;
+ await h.app.nextFormStep();
  assert.equal(h.State.currentScreen,'guestCompleteScreen');
  assert.equal(saves[1].isComplete,true);
  assert.equal(h.State.formData.Status,'Complete');
@@ -1003,18 +1022,20 @@ test('final step submits partially completed form and completed form separately'
 
 test('server save failure never displays a successful confirmation; inputs remain available for retry',async()=>{
  const {h,elements}=guestFormHarness({Guest1FullName:'Example Guest'});
+ h.State.currentSectionIndex=12;
  h.DataStore.saveResponse=async()=>{throw Error('Synthetic database failure');};
- await h.app.submitFormNow();
+ await h.app.nextFormStep();
  assert.equal(h.State.currentScreen,'guestFormScreen');
  assert.equal(h.State.formData.Guest1FullName,'Example Guest');
  assert.match(h.notices.join(' '),/Synthetic database failure/);
- assert.equal(elements.get('formSaveNowBtn').disabled,false);
+ assert.equal(elements.get('formNextBtn').disabled,false);
 });
 
 test('notification failure after a confirmed save displays a warning without blocking submission',async()=>{
  const {h,elements}=guestFormHarness({Guest1FullName:'Example Guest'});
+ h.State.currentSectionIndex=12;
  h.DataStore.saveResponse=async()=>({notificationWarning:'Saved, email notification failed.'});
- await h.app.submitFormNow();
+ await h.app.nextFormStep();
  assert.equal(h.State.currentScreen,'guestCompleteScreen');
  assert.equal(elements.get('guestSubmissionWarning').hidden,false);
  assert.match(elements.get('guestSubmissionWarning').textContent,/Saved, email notification failed/);
@@ -1030,5 +1051,53 @@ test('returning to a previously submitted partial form restores saved answers an
  assert.match(elements.get('completionMissingPanel').innerHTML,/Still to complete/);
  assert.match(elements.get('completionMissingPanel').innerHTML,/date of birth/);
  assert.equal(saves.length,0);
- assert.equal(elements.get('formSaveNowBtn').hidden,false);
+ assert.equal(elements.get('formNextBtn').textContent,'Continue →');
+});
+
+test('Continue waits for an in-flight autosave then flushes the newest typing, never allowing an older response to overwrite it',async()=>{
+ const {h,elements,active,timers,fireTimers}=guestFormHarness({});
+ const input={name:'PrimaryEmail',value:'first@example.com'};
+ active.querySelectorAll=selector=>selector.startsWith('input[type="text"]')?[input]:[];
+ const saves=[];let release;
+ h.DataStore.saveResponse=async(nbid,suite,data,isComplete,options={})=>{
+   saves.push({data:{...data},submitted:!!options.submitted});
+   if(saves.length===1)await new Promise(resolve=>{release=resolve;});
+   return {Status:'Partial'};
+ };
+ h.scheduleGuestAutosave();fireTimers();
+ assert.equal(saves.length,1);
+ input.value='newest@example.com';h.scheduleGuestAutosave();
+ const navigation=h.app.nextFormStep();
+ await Promise.resolve();
+ assert.equal(saves.length,1);
+ assert.equal(h.State.currentSectionIndex,0);
+ assert.equal(timers.size,0);
+ release();
+ await navigation;
+ assert.equal(saves.length,2);
+ assert.equal(saves[0].data.PrimaryEmail,'first@example.com');
+ assert.equal(saves[1].data.PrimaryEmail,'newest@example.com');
+ assert.equal(h.State.currentSectionIndex,1);
+ assert.equal(elements.get('autosavePill').textContent,'✓ Saved');
+});
+
+test('new text entered during a slow background save remains queued and is saved after that request',async()=>{
+ const {h,elements,active,fireTimers}=guestFormHarness({});
+ const field={name:'PrimaryEmail',value:'first@example.com'};
+ active.querySelectorAll=selector=>selector.startsWith('input[type="text"]')?[field]:[];
+ const saves=[];let release;
+ h.DataStore.saveResponse=async(nbid,suite,data)=>{
+   saves.push({...data});
+   if(saves.length===1)await new Promise(resolve=>{release=resolve;});
+ };
+ h.scheduleGuestAutosave();fireTimers();
+ field.value='latest@example.com';h.scheduleGuestAutosave();fireTimers();
+ assert.equal(saves.length,1);
+ assert.equal(elements.get('autosavePill').textContent,'Saving…');
+ release();
+ // allow the queued save and completion callbacks to finish
+ for(let i=0;i<5;i++){await Promise.resolve();if(h.State.guestAutosavePromise)await h.State.guestAutosavePromise;}
+ assert.equal(saves.length,2);
+ assert.equal(saves[1].PrimaryEmail,'latest@example.com');
+ assert.equal(elements.get('autosavePill').textContent,'✓ Saved');
 });

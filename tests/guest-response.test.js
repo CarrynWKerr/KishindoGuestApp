@@ -140,3 +140,23 @@ test('submitting partial guest information succeeds even if the optional email n
   assert.deepEqual(saved.p_response,{Guest1FullName:'Synthetic Guest'});
  }finally{globalThis.fetch=originalFetch;console.error=originalError;}
 });
+
+test('background draft autosave persists the response without an email notification',async()=>{
+ const originalFetch=globalThis.fetch;
+ const nonce='a'.repeat(43),tag=createHash('sha256').update(nonce+':1234567').digest('hex').slice(0,12);
+ let saved,notifications=0;
+ globalThis.fetch=async(input,options)=>{
+   const url=new URL(input);
+   if(url.pathname==='/rest/v1/guest_sessions')return Response.json({nbid:'1234',suite:'Tibo',expires_at:new Date(Date.now()+60000).toISOString()});
+   if(url.pathname==='/rest/v1/bookings')return Response.json([{nbid:'1234',booking_data:{nbid:'1234',suites:[{name:'Tibo',pin:'1234-567',guestCount:1}]}}]);
+   if(url.pathname==='/rest/v1/rpc/save_guest_response'){saved=JSON.parse(options.body);return Response.json(new Date().toISOString());}
+   if(url.hostname==='api.resend.com'){notifications++;return new Response(null,{status:200});}
+   throw Error('Unexpected request');
+ };
+ try{
+   const request=new Request('https://test.example/api/guest/response',{method:'POST',headers:{Authorization:'Bearer v2_'+nonce+'_'+tag,'Content-Type':'application/json'},body:JSON.stringify({submitted:false,response:{Guest1FullName:'Synthetic Guest'}})});
+   const response=await onRequestPost({request,env:{SUPABASE_URL:'https://test-project.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'test-service-role-key',RESEND_API_KEY:'test-key',RESEND_FROM_EMAIL:'portal@example.com'}});
+   assert.equal(response.status,200);assert.equal((await response.json()).completion.status,'Partial');
+   assert.equal(notifications,0);assert.equal(saved.p_response.Guest1FullName,'Synthetic Guest');
+ }finally{globalThis.fetch=originalFetch;}
+});
