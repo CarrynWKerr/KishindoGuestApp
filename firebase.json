@@ -4,6 +4,9 @@
     "ignore": [
       "firebase.json",
       ".firebaserc",
+      "firestore.rules",
+      "firestore.indexes.json",
+      "functions/**",
       "README.md",
       "**/.*"
     ],
@@ -25,5 +28,9 @@
         "destination": "/index.html"
       }
     ]
+  },
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
   }
 }

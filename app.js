@@ -70,16 +70,25 @@
     },
 
     init() {
-      if (this.isFirebaseConfigured() && window.firebase) {
+      if (document.getElementById('authScreen')) {
+        this.guestToken = sessionStorage.getItem('kishindo_guest_token');
+        this.guestSession = Boolean(this.guestToken);
+      }
+      if (this.isFirebaseConfigured()) {
+        if (!window.firebase) {
+          throw new Error('Firebase is configured but its SDK failed to load.');
+        }
         try {
           if (!firebase.apps.length) {
             firebase.initializeApp(window.KISHINDO_FIREBASE_CONFIG);
           }
           this.db = firebase.firestore();
+          this.auth = firebase.auth();
           console.log('[Kishindo] Connected to Firebase Firestore.');
           return;
         } catch (e) {
-          console.warn('[Kishindo] Firebase init error, falling back to local storage:', e);
+          console.error('[Kishindo] Firebase initialization failed:', e);
+          throw e;
         }
       }
       this.initLocalDemoData();
@@ -96,23 +105,46 @@
       localStorage.setItem('kishindo_initialized', 'true');
     },
 
+    async guestApiRequest(path, { method = 'GET', body } = {}) {
+      if (!this.guestToken) {
+        throw new Error('Your guest session has expired. Please enter your PIN again.');
+      }
+      const headers = { Authorization: `Bearer ${this.guestToken}` };
+      const options = { method, headers };
+      if (body !== undefined) {
+        headers['Content-Type'] = 'application/json';
+        options.body = JSON.stringify(body);
+      }
+      const response = await fetch(path, options);
+      const result = await response.json();
+      if (!response.ok) {
+        const error = new Error(result.error || 'The guest service is temporarily unavailable.');
+        error.saved = result.saved === true;
+        throw error;
+      }
+      return result;
+    },
+
     async getBookings() {
       if (this.db) {
-        try {
-          const snapshot = await this.db.collection('bookings').orderBy('checkIn').get();
-          const list = [];
-          snapshot.forEach(doc => list.push(doc.data()));
-          return list;
-        } catch(e) { console.warn('Firestore read error, using fallback:', e); }
+        const snapshot = await this.db.collection('bookings').orderBy('checkIn').get();
+        const list = [];
+        snapshot.forEach(doc => list.push(doc.data()));
+        return list;
+      }
+      if (!this.isLocalDevelopment()) {
+        throw new Error('Bookings are unavailable because Firebase is not configured.');
       }
       return JSON.parse(localStorage.getItem('kishindo_bookings') || '[]');
     },
 
     async saveBooking(booking) {
       if (this.db) {
-        try {
-          await this.db.collection('bookings').doc(String(booking.nbid)).set(booking);
-        } catch(e) { console.warn('Firestore write error, using fallback:', e); }
+        await this.db.collection('bookings').doc(String(booking.nbid)).set(booking);
+        return booking;
+      }
+      if (!this.isLocalDevelopment()) {
+        throw new Error('Booking could not be saved because Firebase is not configured.');
       }
       const all = await this.getBookings();
       const idx = all.findIndex(b => String(b.nbid) === String(booking.nbid));
@@ -127,21 +159,23 @@
 
       // Migrate responses first so no guest intake data is lost
       if (this.db) {
-        try {
-          await this.db.collection('bookings').doc(newKey).set(updatedBooking);
-          const snap = await this.db.collection('responses').where('nbid', '==', oldKey).get();
-          const batch = this.db.batch();
-          snap.forEach(doc => {
-            const data = { ...doc.data(), nbid: newKey };
-            const newDocId = `${newKey}_${data.suite}`;
-            batch.set(this.db.collection('responses').doc(newDocId), data);
-            if (doc.id !== newDocId) batch.delete(doc.ref);
-          });
-          await batch.commit();
-          if (oldKey !== newKey) {
-            await this.db.collection('bookings').doc(oldKey).delete();
-          }
-        } catch(e) { console.warn('Firestore NBID rename error, using fallback:', e); }
+        await this.db.collection('bookings').doc(newKey).set(updatedBooking);
+        const snap = await this.db.collection('responses').where('nbid', '==', oldKey).get();
+        const batch = this.db.batch();
+        snap.forEach(doc => {
+          const data = { ...doc.data(), nbid: newKey };
+          const newDocId = `${newKey}_${data.suite}`;
+          batch.set(this.db.collection('responses').doc(newDocId), data);
+          if (doc.id !== newDocId) batch.delete(doc.ref);
+        });
+        await batch.commit();
+        if (oldKey !== newKey) {
+          await this.db.collection('bookings').doc(oldKey).delete();
+        }
+        return updatedBooking;
+      }
+      if (!this.isLocalDevelopment()) {
+        throw new Error('Booking could not be renamed because Firebase is not configured.');
       }
 
       // Migrate localStorage bookings & responses
@@ -164,11 +198,16 @@
 
     async getResponse(nbid, suite) {
       const key = `${nbid}_${suite}`;
+      if (this.guestSession) {
+        const result = await this.guestApiRequest('/api/guest/response');
+        return result.response;
+      }
       if (this.db) {
-        try {
-          const doc = await this.db.collection('responses').doc(key).get();
-          if (doc.exists) return doc.data();
-        } catch(e) { console.warn('Firestore read error, using fallback:', e); }
+        const doc = await this.db.collection('responses').doc(key).get();
+        return doc.exists ? doc.data() : null;
+      }
+      if (!this.isLocalDevelopment()) {
+        throw new Error('Guest response is unavailable because Firebase is not configured.');
       }
       const store = JSON.parse(localStorage.getItem('kishindo_responses') || '{}');
       return store[key] || null;
@@ -176,20 +215,16 @@
 
     async deleteBooking(nbid) {
       if (this.db) {
-        try {
-          await this.db.collection('bookings').doc(String(nbid)).delete();
-        } catch(e) { console.warn('Firestore delete error, using fallback:', e); }
+        const snap = await this.db.collection('responses').where('nbid', '==', String(nbid)).get();
+        const batch = this.db.batch();
+        snap.forEach(doc => batch.delete(doc.ref));
+        batch.delete(this.db.collection('bookings').doc(String(nbid)));
+        await batch.commit();
+        return;
       }
-      // Also delete all associated guest responses
-      if (this.db) {
-        try {
-          const snap = await this.db.collection('responses').where('nbid', '==', String(nbid)).get();
-          const batch = this.db.batch();
-          snap.forEach(doc => batch.delete(doc.ref));
-          await batch.commit();
-        } catch(e) { console.warn('Firestore response delete error:', e); }
+      if (!this.isLocalDevelopment()) {
+        throw new Error('Booking could not be deleted because Firebase is not configured.');
       }
-      // LocalStorage fallback
       const bookings = JSON.parse(localStorage.getItem('kishindo_bookings') || '[]');
       localStorage.setItem('kishindo_bookings', JSON.stringify(bookings.filter(b => String(b.nbid) !== String(nbid))));
       const responses = JSON.parse(localStorage.getItem('kishindo_responses') || '{}');
@@ -199,17 +234,23 @@
 
     async clearAllBookings() {
       if (this.db) {
-        try {
-          const bSnap = await this.db.collection('bookings').get();
-          const bBatch = this.db.batch();
-          bSnap.forEach(doc => bBatch.delete(doc.ref));
-          await bBatch.commit();
-
-          const rSnap = await this.db.collection('responses').get();
-          const rBatch = this.db.batch();
-          rSnap.forEach(doc => rBatch.delete(doc.ref));
-          await rBatch.commit();
-        } catch(e) { console.warn('Firestore clearAllBookings error:', e); }
+        const [bookingSnapshot, responseSnapshot] = await Promise.all([
+          this.db.collection('bookings').get(),
+          this.db.collection('responses').get()
+        ]);
+        const refs = [
+          ...bookingSnapshot.docs.map(doc => doc.ref),
+          ...responseSnapshot.docs.map(doc => doc.ref)
+        ];
+        for (let index = 0; index < refs.length; index += 450) {
+          const batch = this.db.batch();
+          refs.slice(index, index + 450).forEach(ref => batch.delete(ref));
+          await batch.commit();
+        }
+        return;
+      }
+      if (!this.isLocalDevelopment()) {
+        throw new Error('Bookings could not be cleared because Firebase is not configured.');
       }
       localStorage.setItem('kishindo_bookings', JSON.stringify([]));
       localStorage.setItem('kishindo_responses', JSON.stringify({}));
@@ -225,10 +266,39 @@
         Status: isComplete ? 'Complete' : (data.Status || 'Partial'),
         updatedAt: new Date().toISOString()
       };
+      if (this.guestSession) {
+        const result = await this.guestApiRequest('/api/guest/response', {
+          method: 'POST',
+          body: {
+            response: data,
+            isComplete
+          }
+        });
+        return {
+          ...data,
+          nbid,
+          suite,
+          Status: isComplete ? 'Complete' : (data.Status || 'Partial'),
+          updatedAt: result.updatedAt
+        };
+      }
       if (this.db) {
-        try {
-          await this.db.collection('responses').doc(key).set(record);
-        } catch(e) { console.warn('Firestore write error, using fallback:', e); }
+        await this.db.collection('responses').doc(key).set(record);
+        const bookingSnapshot = await this.db.collection('bookings').doc(String(nbid)).get();
+        if (bookingSnapshot.exists) {
+          const booking = bookingSnapshot.data();
+          if (booking.suites) {
+            const suiteRecord = booking.suites.find(item => item.name === suite);
+            if (suiteRecord) {
+              suiteRecord.status = isComplete ? 'Complete' : 'Partial';
+              await this.saveBooking(booking);
+            }
+          }
+        }
+        return record;
+      }
+      if (!this.isLocalDevelopment()) {
+        throw new Error('Guest response could not be saved because Firebase is not configured.');
       }
       const store = JSON.parse(localStorage.getItem('kishindo_responses') || '{}');
       store[key] = record;
@@ -249,16 +319,14 @@
 
     async getStaffUsers() {
       if (this.db) {
-        try {
-          const snapshot = await this.db.collection('staff_users').get();
-          const list = [];
-          snapshot.forEach(doc => {
-            const user = doc.data();
-            delete user.password;
-            list.push(user);
-          });
-          if (list.length) return list;
-        } catch(e) { console.warn('Firestore read staff_users error:', e); }
+        const snapshot = await this.db.collection('staff_users').get();
+        const list = [];
+        snapshot.forEach(doc => {
+          const user = doc.data();
+          delete user.password;
+          list.push(user);
+        });
+        return list;
       }
       if (!this.isLocalDevelopment()) return [];
 
@@ -281,9 +349,11 @@
       const { password, ...staffRecord } = user;
       const record = { ...staffRecord, email, updatedAt: new Date().toISOString() };
       if (this.db) {
-        try {
-          await this.db.collection('staff_users').doc(email).set(record);
-        } catch(e) { console.warn('Firestore save staff_user error:', e); }
+        await this.db.collection('staff_users').doc(email).set(record);
+        return record;
+      }
+      if (!this.isLocalDevelopment()) {
+        throw new Error('Staff account could not be saved because Firebase is not configured.');
       }
       const all = await this.getStaffUsers();
       const idx = all.findIndex(u => u.email.toLowerCase() === email);
@@ -296,9 +366,11 @@
     async deleteStaffUser(email) {
       const normalized = email.toLowerCase();
       if (this.db) {
-        try {
-          await this.db.collection('staff_users').doc(normalized).delete();
-        } catch(e) { console.warn('Firestore delete staff_user error:', e); }
+        await this.db.collection('staff_users').doc(normalized).delete();
+        return;
+      }
+      if (!this.isLocalDevelopment()) {
+        throw new Error('Staff account could not be deleted because Firebase is not configured.');
       }
       const all = await this.getStaffUsers();
       const filtered = all.filter(u => u.email.toLowerCase() !== normalized);
@@ -308,14 +380,13 @@
     async getStaffUser(email) {
       const normalized = email.toLowerCase();
       if (this.db) {
-        try {
-          const doc = await this.db.collection('staff_users').doc(normalized).get();
-          if (doc.exists) {
-            const user = doc.data();
-            delete user.password;
-            return user;
-          }
-        } catch(e) { console.warn('Firestore read staff_user error:', e); }
+        const doc = await this.db.collection('staff_users').doc(normalized).get();
+        if (doc.exists) {
+          const user = doc.data();
+          delete user.password;
+          return user;
+        }
+        return null;
       }
       const all = await this.getStaffUsers();
       return all.find(u => u.email.toLowerCase() === normalized) || null;
@@ -361,49 +432,61 @@
     const errorEl = document.getElementById('guestPinError');
     errorEl.style.display = 'none';
 
-    if (!/^(?:\d{4}-\d{3}|\d{4})$/.test(pin)) {
+    if (!/^\d{4}-\d{3}$/.test(pin)) {
       showError(errorEl, 'Enter your suite PIN as 4 booking-ID digits, a hyphen, and 3 digits (for example, 1234-567).');
       return;
     }
 
-    let bookings = await DataStore.getBookings();
-    if (!bookings || bookings.length === 0) {
-      DataStore.initLocalDemoData();
-      bookings = await DataStore.getBookings();
-    }
-
     let found = null;
-    for (const b of bookings) {
-      if (b.suites) {
-        for (const s of b.suites) {
-          const storedPin = String(s.pin || '').trim();
-          const matchesFormattedPin = /^\d{4}-\d{3}$/.test(pin) &&
-            /^\d{7}$/.test(storedPin.replace(/\D/g, '')) &&
-            storedPin.replace(/\D/g, '') === pin.replace(/\D/g, '');
-          if (storedPin === pin || matchesFormattedPin) {
-            found = { booking: b, suite: s.name, bedConfig: s.bedConfig, nbid: b.nbid };
-            break;
-          }
+    DataStore.guestSession = false;
+    DataStore.guestToken = null;
+    sessionStorage.removeItem('kishindo_guest_token');
+    try {
+      if (!DataStore.isLocalDevelopment()) {
+        const response = await fetch('/api/guest/verify-pin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pin })
+        });
+        const session = await response.json();
+        if (!response.ok) {
+          throw new Error(session.error || 'Guest sign-in failed. Please try again.');
         }
-      }
-      if (found) break;
-    }
-
-    // Bulletproof fallback for demo testing PIN 4821
-    if (!found && pin === '4821') {
-      DataStore.initLocalDemoData();
-      bookings = await DataStore.getBookings();
-      for (const b of bookings) {
-        if (b.suites) {
-          for (const s of b.suites) {
-            if (String(s.pin).trim() === '4821') {
-              found = { booking: b, suite: s.name, bedConfig: s.bedConfig, nbid: b.nbid };
+        DataStore.guestToken = session.guestToken;
+        DataStore.guestSession = true;
+        sessionStorage.setItem('kishindo_guest_token', DataStore.guestToken);
+        found = {
+          booking: session.booking,
+          suite: session.suite,
+          bedConfig: session.bedConfig,
+          nbid: session.nbid
+        };
+      } else if (DataStore.isLocalDevelopment()) {
+        const bookings = await DataStore.getBookings();
+        for (const booking of bookings) {
+          for (const suite of booking.suites || []) {
+            if (String(suite.pin || '').trim() === pin) {
+              found = {
+                booking,
+                suite: suite.name,
+                bedConfig: suite.bedConfig,
+                nbid: booking.nbid
+              };
               break;
             }
           }
+          if (found) break;
         }
-        if (found) break;
+      } else {
+        throw new Error('Guest sign-in is unavailable until Firebase is configured.');
       }
+    } catch (error) {
+      console.error('[Kishindo] Guest sign-in failed:', error);
+      DataStore.guestToken = null;
+      DataStore.guestSession = false;
+      sessionStorage.removeItem('kishindo_guest_token');
+      showError(errorEl, error.message || 'Guest sign-in failed. Please try again or contact Reservations.');
+      return;
     }
 
     if (!found) {
@@ -413,7 +496,18 @@
 
     // Success
     State.activeSession = found;
-    const existing = await DataStore.getResponse(found.nbid, found.suite);
+    let existing;
+    try {
+      existing = await DataStore.getResponse(found.nbid, found.suite);
+    } catch (error) {
+      console.error('[Kishindo] Guest response could not be loaded:', error);
+      DataStore.guestSession = false;
+      DataStore.guestToken = null;
+      sessionStorage.removeItem('kishindo_guest_token');
+      State.activeSession = null;
+      showError(errorEl, 'Your form could not be loaded securely. Please try again or contact Reservations.');
+      return;
+    }
     State.formData = existing || {
       CheckInDate: found.booking.checkIn,
       CheckOutDate: found.booking.checkOut,
@@ -580,8 +674,13 @@
     window.scrollTo(0, 0);
   }
 
-  function nextFormStep() {
-    saveCurrentStepFields();
+  async function nextFormStep() {
+    try {
+      await saveCurrentStepFields();
+    } catch (error) {
+      showAutosaveError(error);
+      return;
+    }
     evaluateVisibleSections();
     if (State.currentSectionIndex < State.visibleSections.length - 1) {
       State.currentSectionIndex++;
@@ -591,8 +690,13 @@
     }
   }
 
-  function prevFormStep() {
-    saveCurrentStepFields();
+  async function prevFormStep() {
+    try {
+      await saveCurrentStepFields();
+    } catch (error) {
+      showAutosaveError(error);
+      return;
+    }
     if (State.currentSectionIndex > 0) {
       State.currentSectionIndex--;
       renderCurrentSection();
@@ -753,7 +857,7 @@
     }
   }
 
-  function saveCurrentStepFields() {
+  async function saveCurrentStepFields(shouldSave = true) {
     const activeEl = document.querySelector('.step-container.active');
     if (!activeEl) return;
 
@@ -774,9 +878,18 @@
     });
 
     // Autosave to storage
-    if (State.activeSession) {
-      DataStore.saveResponse(State.activeSession.nbid, State.activeSession.suite, State.formData, false);
+    if (State.activeSession && shouldSave) {
+      await DataStore.saveResponse(State.activeSession.nbid, State.activeSession.suite, State.formData, false);
       flashAutosave();
+    }
+  }
+
+  function showAutosaveError(error) {
+    console.error('[Kishindo] Guest form autosave failed:', error);
+    const pill = document.getElementById('autosavePill');
+    if (pill) {
+      pill.textContent = error?.saved ? 'Saved — notification failed' : 'Save failed — please retry';
+      pill.title = error?.message || '';
     }
   }
 
@@ -845,25 +958,19 @@
   }
 
   async function completeFormSubmission() {
-    saveCurrentStepFields();
+    await saveCurrentStepFields(false);
     if (State.activeSession) {
-      await DataStore.saveResponse(State.activeSession.nbid, State.activeSession.suite, State.formData, true);
-try {
-  await fetch('https://your-email-api-endpoint/sendNotification', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      bookingNBID: State.activeSession.nbid,
-      suite: State.activeSession.suite,
-      guestData: State.formData,
-      notifyEmail: 'reservations@kishindowild.com'
-    })
-  });
-} catch (e) {
-  console.warn('Notification email failed:', e);
-}
-}
-showScreen('guestCompleteScreen');
+      try {
+        await DataStore.saveResponse(State.activeSession.nbid, State.activeSession.suite, State.formData, true);
+      } catch (error) {
+        showAutosaveError(error);
+        alert(error.saved
+          ? 'Your answers were saved, but Reservations could not be notified. Please retry or contact the lodge.'
+          : 'Your form could not be securely submitted. Please retry; your answers have not been marked complete.');
+        return;
+      }
+    }
+    showScreen('guestCompleteScreen');
   }
 
   // ── 8. Staff Dashboard ──
@@ -1386,7 +1493,11 @@ https://kishindowild.com/`;
       return;
     }
 
-    DataStore.init();
+    try {
+      DataStore.init();
+    } catch (error) {
+      DataStore.initializationError = error;
+    }
 
     // Setup PIN box auto-tabbing
     document.querySelectorAll('.pin-inputs').forEach(group => {
@@ -3246,7 +3357,7 @@ https://kishindowild.com/`;
     },
 
     async handleStaffLoginEmail() {
-      const email = document.getElementById('staffEmail')?.value.trim();
+      const email = document.getElementById('staffEmail')?.value.trim().toLowerCase();
       const pw = document.getElementById('staffPassword')?.value;
       const errEl = document.getElementById('staffAuthError');
       if (errEl) errEl.textContent = '';
@@ -3444,6 +3555,9 @@ https://kishindowild.com/`;
     logout() {
       State.activeSession = null;
       State.formData = {};
+      DataStore.guestSession = false;
+      DataStore.guestToken = null;
+      sessionStorage.removeItem('kishindo_guest_token');
       window.KishindoApp.currentStaffRole = null;
       window.KishindoApp.currentStaffEmail = null;
       window.KishindoApp.currentStaffName = null;

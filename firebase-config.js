@@ -3,12 +3,9 @@
 // ══════════════════════════════════════════════════════════════
 
 /**
- * When you create your free project at https://console.firebase.google.com :
- * 1. Click "Add Web App" (</>)
- * 2. Copy the firebaseConfig values below into this file.
- * 
- * Note: If this configuration is left as default, the app seamlessly runs in
- * offline / local persistence mode so you can test all features right now.
+ * The production web-app configuration is injected by the deployment workflow
+ * from the FIREBASE_WEB_CONFIG_JSON repository secret. Never put service-account
+ * credentials in this file. LocalStorage fallback is limited to localhost.
  */
 window.KISHINDO_FIREBASE_CONFIG = {
   apiKey: "AIzaSy_REPLACE_WITH_YOUR_FIREBASE_API_KEY",

@@ -1,0 +1,51 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function staffUserPath() {
+      return /databases/$(database)/documents/staff_users/$(request.auth.token.email);
+    }
+
+    function isStaff() {
+      return signedIn()
+        && request.auth.token.get('role', '') != 'guest'
+        && request.auth.token.email is string
+        && exists(staffUserPath())
+        && get(staffUserPath()).data.role in ['admin', 'anchor'];
+    }
+
+    function isAdmin() {
+      return isStaff() && get(staffUserPath()).data.role == 'admin';
+    }
+
+    match /bookings/{nbid} {
+      allow read, write: if isStaff();
+    }
+
+    match /responses/{responseId} {
+      allow read, write: if isStaff();
+    }
+
+    match /staff_users/{email} {
+      allow get: if isStaff() || (signedIn() && request.auth.token.email == email);
+      allow list: if isStaff();
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /guestPinAttempts/{attemptId} {
+      allow read, write: if false;
+    }
+
+    match /guestSessions/{sessionId} {
+      allow read, write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
