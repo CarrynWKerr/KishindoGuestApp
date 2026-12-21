@@ -384,6 +384,11 @@ h1, h2, h3, h4 {
   display: none;
 }
 
+/* Staff sign-in errors are populated dynamically; show only when there is a message. */
+#staffAuthError:not(:empty) {
+  display: block;
+}
+
 /* ── Guest Welcome & Suite Card ── */
 .suite-hero-card {
   background: var(--bg-white);

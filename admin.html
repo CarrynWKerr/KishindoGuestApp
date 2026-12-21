@@ -71,7 +71,7 @@
               </div>
               <input type="password" id="staffPassword" placeholder="••••••••" required autocomplete="current-password" style="margin-top:6px;">
             </div>
-            <div id="staffAuthError" class="error-banner" style="margin-top:14px;"></div>
+            <div id="staffAuthError" role="alert" aria-live="assertive" class="error-banner" style="margin-top:14px;"></div>
             <button type="submit" class="btn btn-primary btn-full" style="margin-top: 22px;">Access Lodge Operations →</button>
           </form>
 
@@ -651,7 +651,7 @@
       </div>
       <div class="modal-body">
         <p style="font-size:13px; color:var(--charcoal-muted); margin-bottom:16px;">
-          Upload your raw <strong>NightsBridge <code>.xlsx</code> Booking Summary</strong> (Master) and, optionally, your <strong>Linked Guest Details Spreadsheet</strong>. Guest country, Client Number, DOB, dietaries, and contact details are automatically joined by <strong>NBID + Room + Guest #</strong>. You can also upload the Guest Sheet alone to enrich existing bookings.
+          Upload your raw <strong>NightsBridge <code>.xlsx</code> Booking Summary</strong> (Master) and, optionally, your <strong>Linked Guest Details Spreadsheet</strong>. Guest names, nationality, room/bed setup, dietary, medical, insurance, travel, and contact details are joined by <strong>NBID + Room + Guest #</strong>. You can also upload the Guest Sheet alone to enrich existing bookings.
         </p>
 
         <!-- SECTION 1: MASTER BOOKING SUMMARY -->
@@ -664,7 +664,7 @@
             <input type="file" id="nb_file_input" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv" style="display:none;" onchange="window.KishindoApp.handleNightsBridgeFileInput(event)">
             <div style="font-size:20px; margin-bottom:4px;">📁</div>
             <div style="font-size:13px; font-weight:600; color:var(--charcoal-dark);">Upload NightsBridge Booking Summary (.xlsx or .csv)</div>
-            <div id="nb_file_status" style="font-size:11px; color:var(--charcoal-muted); margin-top:4px;">Master reservations, NBIDs, check-in/out dates, rooms &amp; pax</div>
+            <div id="nb_file_status" style="font-size:11px; color:var(--charcoal-muted); margin-top:4px;">Master reservations, NBIDs, check-in, last night, check-out, rooms &amp; guest details</div>
           </div>
 
           <div id="nb_import_preview" style="display:none; background:var(--sand-light); border-left:3px solid var(--brand-ochre); padding:12px 14px; border-radius:var(--radius-sm); margin-bottom:12px; font-size:12px; line-height:1.5;"></div>
@@ -685,7 +685,7 @@
             <input type="file" id="nb_guest_file_input" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv" style="display:none;" onchange="window.KishindoApp.handleNightsBridgeGuestFileInput(event)">
             <div style="font-size:20px; margin-bottom:4px;">👥</div>
             <div style="font-size:13px; font-weight:600; color:var(--charcoal-dark);">Upload Linked Guest Spreadsheet (.xlsx or .csv)</div>
-            <div id="nb_guest_file_status" style="font-size:11px; color:var(--charcoal-muted); margin-top:4px;">Pulls Client Number, Country, DOB, Dietaries, Medical &amp; Phone joined by NBID + Room + Guest #</div>
+            <div id="nb_guest_file_status" style="font-size:11px; color:var(--charcoal-muted); margin-top:4px;">Joins guest names, nationality, bed setup, diet, medical, insurance, travel &amp; contact by NBID + Room + Guest #</div>
           </div>
 
           <div id="nb_guest_import_preview" style="display:none; background:var(--sand-light); border-left:3px solid var(--olive-sage); padding:12px 14px; border-radius:var(--radius-sm); margin-bottom:12px; font-size:12px; line-height:1.5;"></div>
