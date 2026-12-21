@@ -6,6 +6,8 @@
 (function() {
   'use strict';
 
+  const {evaluateSuiteCompletion, allocatedGuestCount} = window.KishindoCompletion;
+
   // ── 1. Brand & Room Specifications (from 2026-2027 Rate Card) ──
   const SUITE_SPECS = {
     'Tibo': {
@@ -541,7 +543,8 @@
           ...data,
           nbid,
           suite,
-          Status: isComplete ? 'Complete' : (data.Status || 'Partial'),
+          Status: result.completion?.status || 'Partial',
+          completion:result.completion,
           updatedAt: result.updatedAt
         };
       }
@@ -558,17 +561,19 @@
       if (!this.isLocalDevelopment()) {
         throw new Error('Guest response could not be saved because Supabase is not configured.');
       }
+      const bookings = await this.getBookings();
+      const b = bookings.find(item => String(item.nbid) === String(nbid));
+      const completion = evaluateSuiteCompletion(b,b?.suites?.find(s=>s.name===suite),data);
+      record.Status = completion.status;
       const store = JSON.parse(localStorage.getItem('kishindo_responses') || '{}');
       store[key] = record;
       localStorage.setItem('kishindo_responses', JSON.stringify(store));
 
       // Also update suite status on booking
-      const bookings = await this.getBookings();
-      const b = bookings.find(item => String(item.nbid) === String(nbid));
       if (b && b.suites) {
         const s = b.suites.find(suiteItem => suiteItem.name === suite);
         if (s) {
-          s.status = isComplete ? 'Complete' : 'Partial';
+          s.status = completion.status;
           await this.saveBooking(b);
         }
       }
@@ -710,6 +715,9 @@
     DataStore.guestToken = null;
     State.activeSession = null;
     State.formData = {};
+    State.showMissingFields=false;
+    const missingPanel=document.getElementById('completionMissingPanel');
+    if(missingPanel){missingPanel.hidden=true;missingPanel.textContent='';}
     resetGuestFormFields();
     sessionStorage.removeItem('kishindo_guest_token');
     try {
@@ -774,10 +782,13 @@
       showError(errorEl, 'Your form could not be loaded securely. Please try again or contact Reservations.');
       return;
     }
-    State.formData = existing || {
+    const bookedSuite = found.booking.suites?.find(s=>s.name===found.suite);
+    const completion = evaluateSuiteCompletion(found.booking,bookedSuite,existing);
+    State.formData = existing ? {...existing,Status:completion.status} : {
       CheckInDate: found.booking.checkIn,
       CheckOutDate: found.booking.checkOut,
-      RoomConfiguration: found.bedConfig || 'King Bed'
+      RoomConfiguration: found.bedConfig || 'King Bed',
+      Status: 'Pending'
     };
     State.formData.ArrivalDetails = travelInformation(State.formData, "arrival");
     State.formData.DepartureDetails = travelInformation(State.formData, "departure");
@@ -846,16 +857,7 @@
   }
 
   function getSuiteGuestCount(booking, suiteName) {
-    const suites = booking.suites || [];
-    const suiteIndex = suites.findIndex(suite => suite.name === suiteName);
-    const suiteCount = Number(suites[suiteIndex]?.guestCount);
-    if (Number.isFinite(suiteCount) && suiteCount > 0) return Math.ceil(suiteCount);
-
-    const bookingCount = Number(booking.guestCount);
-    if (!Number.isFinite(bookingCount) || bookingCount <= 0 || !suites.length) return 1;
-    const baseCount = Math.floor(bookingCount / suites.length);
-    const remainder = bookingCount % suites.length;
-    return Math.max(1, baseCount + (suiteIndex < remainder ? 1 : 0));
+    return allocatedGuestCount(booking,booking.suites?.find(s=>s.name===suiteName));
   }
 
   function showError(el, msg) {
@@ -934,7 +936,10 @@
     // Update progress bar
     const progressPct = Math.round(((State.currentSectionIndex + 1) / State.visibleSections.length) * 100);
     document.getElementById('formProgressFill').style.width = `${progressPct}%`;
-    document.getElementById('formProgressText').textContent = `${currentSec.stepNum} — ${currentSec.title}`;
+    document.getElementById('formProgressText').textContent = `Step ${State.currentSectionIndex+1} of ${State.visibleSections.length} — ${currentSec.title}`;
+    const sectionNumber = activeEl?.querySelector('.step-number');
+    if(sectionNumber) sectionNumber.textContent = `Section ${State.currentSectionIndex+1} of ${State.visibleSections.length}`;
+    if(State.showMissingFields) showGuestOutstanding(currentGuestCompletion());
 
     // Nav buttons
     document.getElementById('formPrevBtn').style.visibility = State.currentSectionIndex > 0 ? 'visible' : 'hidden';
@@ -946,34 +951,34 @@
   }
 
   async function nextFormStep() {
+    if (State.guestSaving) return;
+    State.guestSaving = true;
+    const next=document.getElementById('formNextBtn'),prev=document.getElementById('formPrevBtn');
+    if(next) next.disabled=true;
+    if(prev) prev.disabled=true;
     try {
-      await saveCurrentStepFields();
-    } catch (error) {
-      showAutosaveError(error);
-      return;
-    }
-    evaluateVisibleSections();
-    if (State.currentSectionIndex < State.visibleSections.length - 1) {
-      State.currentSectionIndex++;
-      renderCurrentSection();
-    } else {
-      completeFormSubmission();
-    }
+      await saveCurrentStepFields(false);
+      evaluateVisibleSections();
+      if (State.currentSectionIndex >= State.visibleSections.length - 1) {
+        await completeFormSubmission();
+      } else {
+        await saveCurrentStepFields();
+        State.currentSectionIndex++;
+        renderCurrentSection();
+      }
+    } catch(error) { showAutosaveError(error); }
+    finally { State.guestSaving=false; if(next)next.disabled=false;if(prev)prev.disabled=false; }
   }
 
   async function prevFormStep() {
+    if (State.guestSaving) return;
+    State.guestSaving=true;
     try {
       await saveCurrentStepFields();
-    } catch (error) {
-      showAutosaveError(error);
-      return;
-    }
-    if (State.currentSectionIndex > 0) {
-      State.currentSectionIndex--;
-      renderCurrentSection();
-    } else {
-      showScreen("guestWelcomeScreen");
-    }
+      if(State.currentSectionIndex>0){State.currentSectionIndex--;renderCurrentSection();}
+      else showScreen("guestWelcomeScreen");
+    } catch(error){showAutosaveError(error);}
+    finally{State.guestSaving=false;}
   }
 
   function getActiveGuestCount() {
@@ -984,7 +989,8 @@
     if (g2 === "Yes") count = 2;
     if (g2 === "Yes" && g3 === "Yes") count = 3;
     if (g2 === "Yes" && g3 === "Yes" && g4 === "Yes") count = 4;
-    return count;
+    const booked = State.activeSession ? getSuiteGuestCount(State.activeSession.booking,State.activeSession.suite) : 1;
+    return Math.min(4,Math.max(count,booked));
   }
 
   function updateDynamicGuestNames() {
@@ -1008,13 +1014,13 @@
       // 2. Section 4: DOB label
       const dobLbl = document.getElementById(`lbl_Guest${i}DOB`);
       if (dobLbl) {
-        dobLbl.textContent = `Date of Birth — ${displayName}`;
+        dobLbl.innerHTML = `Date of Birth — ${escapeImportHtml(displayName)} <span class="req">*</span>`;
       }
 
       // 3. Section 5: Nationality label
       const natLbl = document.getElementById(`lbl_Guest${i}Nationality`);
       if (natLbl) {
-        natLbl.textContent = `Nationality — ${displayName}`;
+        natLbl.innerHTML = `Nationality — ${escapeImportHtml(displayName)} <span class="req">*</span>`;
       }
 
       // 4. Section 7: Dietary labels
@@ -1024,11 +1030,11 @@
       }
       const dietQuestion = document.getElementById(`lbl_Guest${i}HasDiet`);
       if (dietQuestion) {
-        dietQuestion.textContent = val || guestType ? `Does ${displayName} have any dietary requirements or food allergies?` : (i === 1 ? "Do you have any dietary requirements or food allergies?" : `Does Guest ${i} have any dietary requirements or food allergies?`);
+        dietQuestion.innerHTML = escapeImportHtml(val || guestType ? `Does ${displayName} have any dietary requirements or food allergies?` : (i === 1 ? "Do you have any dietary requirements or food allergies?" : `Does Guest ${i} have any dietary requirements or food allergies?`))+' <span class="req">*</span>';
       }
       const dietReq = document.getElementById(`lbl_Guest${i}DietaryRequirements`);
       if (dietReq) {
-        dietReq.innerHTML = val ? `Special Dietary Requirements — ${val} <span class="req">*</span>` : (i === 1 ? "Special Dietary Requirements <span class=\"req\">*</span>" : `Special Dietary Requirements — Guest ${i} <span class=\"req\">*</span>`);
+        dietReq.innerHTML = val ? `Special Dietary Requirements — ${escapeImportHtml(val)} <span class="req">*</span>` : (i === 1 ? "Special Dietary Requirements <span class=\"req\">*</span>" : `Special Dietary Requirements — Guest ${i} <span class=\"req\">*</span>`);
       }
 
       // 5. Section 8: Medical labels
@@ -1038,11 +1044,11 @@
       }
       const medQuestion = document.getElementById(`lbl_Guest${i}HasMed`);
       if (medQuestion) {
-        medQuestion.textContent = val || guestType ? `Does ${displayName} have any medical conditions, allergies, or mobility requirements?` : (i === 1 ? "Do you have any medical conditions, asthma, severe allergies, or mobility requirements?" : `Does Guest ${i} have any medical conditions, allergies, or mobility requirements?`);
+        medQuestion.innerHTML = escapeImportHtml(val || guestType ? `Does ${displayName} have any medical conditions, allergies, or mobility requirements?` : (i === 1 ? "Do you have any medical conditions, asthma, severe allergies, or mobility requirements?" : `Does Guest ${i} have any medical conditions, allergies, or mobility requirements?`))+' <span class="req">*</span>';
       }
       const medReq = document.getElementById(`lbl_Guest${i}MedicalConditions`);
       if (medReq) {
-        medReq.innerHTML = val ? `Medical Conditions / Allergies / Mobility — ${val} <span class="req">*</span>` : (i === 1 ? "Medical Conditions / Allergies / Mobility <span class=\"req\">*</span>" : `Medical Conditions / Allergies / Mobility — Guest ${i} <span class=\"req\">*</span>`);
+        medReq.innerHTML = val ? `Medical Conditions / Allergies / Mobility — ${escapeImportHtml(val)} <span class="req">*</span>` : (i === 1 ? "Medical Conditions / Allergies / Mobility <span class=\"req\">*</span>" : `Medical Conditions / Allergies / Mobility — Guest ${i} <span class=\"req\">*</span>`);
       }
 
       // 6. Section 3 guest header
@@ -1134,6 +1140,8 @@
 
     activeEl.querySelectorAll('input[type="text"], input[type="email"], input[type="date"], input[type="tel"], textarea').forEach(inp => {
       if (!inp.name) return;
+      const guestMatch=/^Guest([1-4])/.exec(inp.name);
+      if (guestMatch && Number(guestMatch[1])>getActiveGuestCount()) return;
       const value = inp.value.trim();
       if (/^Guest[1-4]FullName$/.test(inp.name) && value !== State.formData[inp.name]) {
         const stem = inp.name.replace(/FullName$/, "");
@@ -1147,6 +1155,8 @@
 
     activeEl.querySelectorAll('.options-grid[data-field]').forEach(grid => {
       const field = grid.dataset.field;
+      const guestMatch=/^Guest([1-4])/.exec(field);
+      if (guestMatch && Number(guestMatch[1])>getActiveGuestCount()) return;
       const isRadio = grid.dataset.type === 'radio';
       if (isRadio) {
         const checked = grid.querySelector('input[type="radio"]:checked');
@@ -1159,7 +1169,10 @@
 
     // Autosave to storage
     if (State.activeSession && shouldSave) {
-      await DataStore.saveResponse(State.activeSession.nbid, State.activeSession.suite, State.formData, false);
+      const completion=currentGuestCompletion();
+      const saved=await DataStore.saveResponse(State.activeSession.nbid,State.activeSession.suite,State.formData,completion.status==='Complete');
+      State.formData.Status=saved?.completion?.status || completion.status;
+      if(State.showMissingFields) showGuestOutstanding(saved?.completion || completion);
       flashAutosave();
     }
   }
@@ -1254,19 +1267,56 @@
     }
   }
 
+  function currentGuestCompletion() {
+    const session=State.activeSession;
+    return evaluateSuiteCompletion(session?.booking||{},session?.booking?.suites?.find(s=>s.name===session.suite)||{},State.formData);
+  }
+
+  function showGuestOutstanding(completion) {
+    const panel=document.getElementById('completionMissingPanel');
+    if(!panel)return;
+    panel.hidden=!completion.outstanding.length;
+    if(panel.hidden){panel.innerHTML='';return;}
+    const groups=new Map();
+    for(const item of completion.outstanding){
+      if(!groups.has(item.section))groups.set(item.section,[]);
+      groups.get(item.section).push(item.label);
+    }
+    panel.innerHTML=`<strong>Still to complete (${completion.outstanding.length})</strong><p style="font-size:13px;margin:6px 0;">Your answers can be saved now. Complete these outstanding items before submitting your suite.</p>`+
+      [...groups.entries()].map(([section,items])=>`<div style="margin-top:8px;font-size:13px;"><button type="button" class="btn btn-outline btn-sm" data-missing-section="${escapeImportHtml(section)}">Review ${escapeImportHtml(ALL_SECTIONS.find(s=>s.id===section)?.title||'details')}</button><ul style="margin:4px 0 0 20px;">${items.map(label=>`<li>${escapeImportHtml(label)}</li>`).join('')}</ul></div>`).join('');
+    panel.querySelectorAll('[data-missing-section]').forEach(button=>button.addEventListener('click',async()=>{
+      if(State.guestSaving)return;
+      try{await saveCurrentStepFields();}catch(error){showAutosaveError(error);return;}
+      evaluateVisibleSections();
+      const index=State.visibleSections.findIndex(s=>s.id===button.dataset.missingSection);
+      if(index>=0){State.currentSectionIndex=index;renderCurrentSection();}
+    }));
+  }
+
   async function completeFormSubmission() {
     await saveCurrentStepFields(false);
+    let completion=currentGuestCompletion();
     if (State.activeSession) {
       try {
-        await DataStore.saveResponse(State.activeSession.nbid, State.activeSession.suite, State.formData, true);
+        const saved=await DataStore.saveResponse(State.activeSession.nbid,State.activeSession.suite,State.formData,completion.status==='Complete');
+        completion=saved?.completion||completion;
+        State.formData.Status=completion.status;
       } catch (error) {
         showAutosaveError(error);
         alert(error.saved
           ? 'Your answers were saved, but Reservations could not be notified. Please retry or contact the lodge.'
-          : 'Your form could not be securely submitted. Please retry; your answers have not been marked complete.');
+          : 'Your form could not be securely saved. Please retry.');
         return;
       }
     }
+    if(completion.status!=='Complete'){
+      State.showMissingFields=true;
+      showGuestOutstanding(completion);
+      document.getElementById('completionMissingPanel')?.scrollIntoView({behavior:'smooth',block:'start'});
+      return;
+    }
+    State.showMissingFields=false;
+    showGuestOutstanding(completion);
     showScreen('guestCompleteScreen');
   }
 
@@ -1316,7 +1366,14 @@
   }
 
   async function loadStaffDashboard() {
-    const bookings = sortBookingsForDashboard(await DataStore.getBookings());
+    const snapshot = await DataStore.getExportSnapshot();
+    const bookings=sortBookingsForDashboard(snapshot.bookings.map(row=>({...row.booking_data,nbid:String(row.nbid),stage:normalizeBookingStage(row.booking_data.stage)})));
+    const responses=new Map(snapshot.responses.map(row=>[exportPairKey(row.nbid,row.suite),row.response_data]));
+    State.staffCompletion=new Map();
+    for(const booking of bookings)for(const suite of booking.suites||[]){
+      const key=exportPairKey(booking.nbid,suite.name);
+      State.staffCompletion.set(key,evaluateSuiteCompletion(booking,suite,responses.get(key)));
+    }
     State.staffBookings = bookings;
     const groups = duplicateSuitePinGroups(bookings);
     const warning = document.getElementById('duplicatePinWarning');
@@ -1338,24 +1395,27 @@
       const stageClass = bookingStageBadge(b.stage);
       const stageBadge = `<span class="badge-status ${stageClass}" style="margin-right:8px;">${normalizeBookingStage(b.stage)}</span>`;
       const suiteBadges = (b.suites || []).map(s => {
-        const statusClass = s.status === "Complete" ? "badge-complete" : s.status === "Partial" ? "badge-partial" : "badge-pending";
-        return `<span class="badge-status ${statusClass}" style="margin-right:6px;">${s.name}: ${s.status}</span>`;
+        const completion=State.staffCompletion?.get(exportPairKey(b.nbid,s.name)) || evaluateSuiteCompletion(b,s,null);
+        const statusClass=completion.status==="Complete"?"badge-complete":completion.status==="Partial"?"badge-partial":"badge-pending";
+        const title=completion.outstanding.map(item=>item.label).join('; ');
+        return `<span class="badge-status ${statusClass}" style="margin-right:6px;" title="${escapeImportHtml(title)}">${escapeImportHtml(s.name)}: ${completion.status}${completion.outstanding.length?` · ${completion.outstanding.length} outstanding`:''}</span>`;
       }).join("");
 
       return `
-        <div class="booking-item-card" onclick="window.KishindoApp.openBookingDetail('${b.nbid}')">
+        <div class="booking-item-card" data-booking-nbid="${escapeImportHtml(b.nbid)}">
           <div class="booking-item-top">
-            <div style="display:flex;align-items:center;flex-wrap:wrap;gap:4px;">${stageBadge}<span style="font-size:11px;font-weight:600;letter-spacing:0.12em;color:var(--charcoal-muted);">NBID ${b.nbid}${b.customerNumber ? ` · Client #${b.customerNumber}` : ''} · ${b.bookingType === 'Agent' && b.agentName ? `${b.agentName} (Agent)` : b.bookingType}</span></div>
+            <div style="display:flex;align-items:center;flex-wrap:wrap;gap:4px;">${stageBadge}<span style="font-size:11px;font-weight:600;letter-spacing:0.12em;color:var(--charcoal-muted);">NBID ${escapeImportHtml(b.nbid)}${b.customerNumber ? ` · Client #${escapeImportHtml(b.customerNumber)}` : ''} · ${escapeImportHtml(b.bookingType === 'Agent' && b.agentName ? `${b.agentName} (Agent)` : b.bookingType)}</span></div>
             <span style="font-size:12px;color:var(--brand-ochre);font-weight:600;">Check-in: ${formatDate(b.checkIn)}</span>
           </div>
-          <div class="booking-guest-title">${b.contactName}</div>
+          <div class="booking-guest-title">${escapeImportHtml(b.contactName)}</div>
           <div style="font-size:13px;color:var(--charcoal-muted);margin:4px 0 12px;">
-            ${formatDate(b.checkIn)} to ${formatDate(b.checkOut)} (${b.nights} nights) · ${b.guestCount} Guests
+            ${formatDate(b.checkIn)} to ${formatDate(b.checkOut)} (${escapeImportHtml(b.nights)} nights) · ${escapeImportHtml(b.guestCount)} Guests
           </div>
           <div>${suiteBadges}</div>
         </div>
       `;
     }).join('');
+    listEl.querySelectorAll('[data-booking-nbid]').forEach(card=>card.addEventListener('click',()=>window.KishindoApp.openBookingDetail(card.dataset.bookingNbid)));
   }
 
   async function openBookingDetail(nbid) {
@@ -1390,16 +1450,16 @@
       if (booking.bookingType === 'Agent') {
         agentBox.style.display = 'block';
         const aRow = document.getElementById('detailAgentRow');
-        if (aRow) aRow.innerHTML = `<strong>Booking Agency / DMC:</strong> ${booking.agentName || 'Agent Direct'} ${booking.agentEmail ? `&lt;${booking.agentEmail}&gt;` : ''}`;
+        if (aRow) aRow.innerHTML = `<strong>Booking Agency / DMC:</strong> ${escapeImportHtml(booking.agentName || 'Agent Direct')} ${booking.agentEmail ? `&lt;${escapeImportHtml(booking.agentEmail)}&gt;` : ''}`;
         const cRow = document.getElementById('detailContactRow');
-        if (cRow) cRow.innerHTML = `<strong>Lead Guest Contact:</strong> ${booking.contactName} ${booking.contactEmail ? `&lt;${booking.contactEmail}&gt;` : ''}`;
+        if (cRow) cRow.innerHTML = `<strong>Lead Guest Contact:</strong> ${escapeImportHtml(booking.contactName)} ${booking.contactEmail ? `&lt;${escapeImportHtml(booking.contactEmail)}&gt;` : ''}`;
       } else {
         const aRow = document.getElementById('detailAgentRow');
         const cRow = document.getElementById('detailContactRow');
         if (booking.contactEmail) {
           agentBox.style.display = 'block';
           if (aRow) aRow.innerHTML = `<strong>Booking Type:</strong> Direct Guest`;
-          if (cRow) cRow.innerHTML = `<strong>Guest Contact Email:</strong> ${booking.contactEmail}`;
+          if (cRow) cRow.innerHTML = `<strong>Guest Contact Email:</strong> ${escapeImportHtml(booking.contactEmail)}`;
         } else {
           agentBox.style.display = 'none';
         }
@@ -1437,7 +1497,7 @@
     const responses = [];
     for (const s of (booking.suites || [])) {
       const r = await DataStore.getResponse(booking.nbid, s.name);
-      if (r) responses.push(r);
+      if (r) responses.push({...r,suite:s.name});
     }
 
     // Render Ops Summary
@@ -1470,25 +1530,23 @@
     const dietNotes = [];
     const medNotes = [];
 
-    responses.forEach(r => {
-      [1, 2, 3, 4].forEach(i => {
-        const name = r[`Guest${i}FullName`];
-        const nat = r[`Guest${i}Nationality`];
-        const diet = r[`Guest${i}DietaryRequirements`];
-        const med = r[`Guest${i}MedicalConditions`];
-
-        if (name) {
-          guests.push(name);
-          if (nat) nats.push(nat);
-          if (diet && r.HasDietaryPreferences === 'Yes') {
-            dietNotes.push(`${name} - ${diet}`);
-          }
-          if (med && r.HasMedicalConditions === 'Yes') {
-            medNotes.push(`${name} - ${med}`);
-          }
-        }
-      });
-    });
+    for(const suite of booking.suites||[]){
+      const r=responses.find(row=>row.suite===suite.name)||{};
+      const completion=evaluateSuiteCompletion(booking,suite,r);
+      for(let i=1;i<=completion.guestCount;i++){
+        const name=r[`Guest${i}FullName`],nat=r[`Guest${i}Nationality`];
+        const label=name||`${suite.name} Guest ${i}`;
+        if(name)guests.push(name);
+        if(nat)nats.push(nat);
+        const diet=r[`Guest${i}DietaryRequirements`],med=r[`Guest${i}MedicalConditions`];
+        if(diet && !/^(none(?: declared)?|no|nil)$/i.test(String(diet).trim()))dietNotes.push(`${label} - ${diet}`);
+        if(med && !/^(none(?: declared)?|no|nil)$/i.test(String(med).trim()))medNotes.push(`${label} - ${med}`);
+        const dietMissing=completion.outstanding.some(item=>item.guest===i&&item.section==='sec-diet');
+        const medMissing=completion.outstanding.some(item=>item.guest===i&&item.section==='sec-med');
+        if(dietMissing)dietNotes.push(`${label} - dietary declaration/details outstanding`);
+        if(medMissing)medNotes.push(`${label} - medical declaration/details outstanding`);
+      }
+    }
 
     const uniqueNats = [...new Set(nats)].join(' / ');
     const guestListStr = guests.length ? `${guests.join(', ')}${uniqueNats ? ' (' + uniqueNats + ')' : ''}` : booking.contactName;
@@ -1515,7 +1573,8 @@
 
     lines.push(`- Bed configuration:`);
     (booking.suites || []).forEach(s => {
-      lines.push(`  ${s.name} - ${s.bedConfig || 'King Bed'}`);
+      const form=responses.find(r=>r.suite===s.name);
+      lines.push(`  ${s.name} - ${form?.RoomConfiguration || s.bedConfig || 'TBC'}`);
     });
 
     lines.push(`- Special instructions: ${specialRequests}`);
@@ -1533,6 +1592,11 @@
       lines.push(`  None declared`);
     }
 
+    lines.push('- Outstanding mandatory information:');
+    for(const suite of booking.suites||[]){
+      const completion=evaluateSuiteCompletion(booking,suite,responses.find(r=>r.suite===suite.name));
+      lines.push(`  ${suite.name}: ${completion.status}${completion.outstanding.length?' — '+completion.outstanding.map(item=>item.label).join('; '):''}`);
+    }
     return lines.join('\n');
   }
 
@@ -1667,7 +1731,9 @@ https://kishindowild.com/`;
   function renderRoomingDetailCards(booking, responses) {
     const container = document.getElementById('roomingDetailsContainer');
     container.innerHTML = (booking.suites || []).map(s => {
-      const resp = responses.find(r => r.suite === s.name) || {};
+      const saved = responses.find(r=>r.suite===s.name);
+      const resp = saved || {};
+      const completion = evaluateSuiteCompletion(booking,s,saved);
       const guestChips = [];
       const dietList = [];
       const medList = [];
@@ -1693,14 +1759,16 @@ https://kishindowild.com/`;
       return `
         <div class="card-white" style="margin-bottom:16px;">
           <div class="banner-card" style="display:flex;justify-content:space-between;">
-            <span>${s.name} — Bed: ${s.bedConfig}</span>
-            <span>PIN: <strong>${s.pin}</strong></span>
+            <span>${escapeImportHtml(s.name)} — Bed: ${escapeImportHtml(resp.RoomConfiguration||s.bedConfig||'TBC')}</span>
+            <span>PIN: <strong>${escapeImportHtml(s.pin)}</strong></span>
           </div>
           <div class="card-body">
+            <p><strong>Form status:</strong> ${completion.status}${completion.outstanding.length?` · ${completion.outstanding.length} outstanding`:''}</p>
+            ${completion.outstanding.length?`<details open style="margin:8px 0 14px;"><summary style="font-weight:600;color:var(--brand-ochre);cursor:pointer;">Outstanding mandatory information</summary><ul style="font-size:13px;margin:8px 0 0 20px;">${completion.outstanding.map(item=>`<li>${escapeImportHtml(item.label)}</li>`).join('')}</ul></details>`:''}
             <p><strong>Guests:</strong> ${guestsSummary}</p>
             ${contactLine ? `<p><strong>Guest Contact:</strong> ${escapeImportHtml(contactLine)}</p>` : ''}
-            <p><strong>Dietary:</strong> ${dietList.length ? escapeImportHtml(dietList.join('; ')) : 'None declared'}</p>
-            <p><strong>Medical:</strong> ${medList.length ? escapeImportHtml(medList.join('; ')) : 'None declared'}</p>
+            <p><strong>Dietary:</strong> ${dietList.length ? escapeImportHtml(dietList.join('; ')) : (Array.from({length:completion.guestCount},(_,i)=>resp[`Guest${i+1}HasDiet`]).every(v=>v==='No') ? 'None declared' : 'Not yet confirmed')}</p>
+            <p><strong>Medical:</strong> ${medList.length ? escapeImportHtml(medList.join('; ')) : (Array.from({length:completion.guestCount},(_,i)=>resp[`Guest${i+1}HasMed`]).every(v=>v==='No') ? 'None declared' : 'Not yet confirmed')}</p>
             <p><strong>Special Requests:</strong> ${escapeImportHtml(resp.SpecialOccasions || resp.AdditionalInformation || 'None')}</p>
             <p><strong>Other specific interests:</strong> ${escapeImportHtml(resp.ReasonsForStayOther || 'None')}</p>
             <p><strong>Travel Mode:</strong> ${escapeImportHtml(Array.isArray(resp.TransportMethod) ? resp.TransportMethod.join(', ') : (resp.TransportMethod || 'TBC'))}</p>
@@ -1900,12 +1968,13 @@ https://kishindowild.com/`;
         (booking.suites||[]).map(s=>s.name),(booking.suites||[]).map(s=>({suite:s.name,pin:s.pin??null})),
         db.pin_prefix??null,db.check_in??null,db.updated_at??null,...exportCells(bookingKeys,booking)];
     });
-    const commonColumns = ['NBID','Booking Stage','Suite Name','Suite PIN','Suite Allocated','Suite Form Status','Stored Response Status','Response Updated At',
+    const commonColumns = ['NBID','Booking Stage','Suite Name','Suite PIN','Suite Allocated','Suite Form Status','Outstanding Mandatory Fields','Stored Suite Status','Stored Response Status','Response Updated At',
       'Check-In Date','Last Night','Check-Out Date','Allocated Guest Count'];
-    const commonRow = ({booking,suite,responseRow,allocated}) => [
-      String(booking.nbid),normalizeBookingStage(booking.stage),suite.name,suite.pin??null,allocated,suite.status??null,
-      responseRow?.status??null,responseRow?.updated_at??null,booking.checkIn??null,exportLastNight(booking),booking.checkOut??null,suite.guestCount??null
-    ];
+    const commonRow = ({booking,suite,responseRow,allocated}) => {
+      const completion=evaluateSuiteCompletion(booking,suite,responseRow?.response_data||null);
+      return [String(booking.nbid),normalizeBookingStage(booking.stage),suite.name,suite.pin??null,allocated,completion.status,
+        completion.outstanding.map(item=>item.label),suite.status??null,responseRow?.status??null,responseRow?.updated_at??null,booking.checkIn??null,exportLastNight(booking),booking.checkOut??null,suite.guestCount??null];
+    };
     const suiteColumns = [...commonColumns,...exportLabels('Booking',bookingKeys),...exportLabels('Suite',suiteKeys),...exportLabels('Form',formKeys)];
     const suiteRows = records.map(record=>[
       ...commonRow(record),...exportCells(bookingKeys,record.booking),...exportCells(suiteKeys,record.suite),...exportCells(formKeys,record.responseRow?.response_data || {})
@@ -2092,6 +2161,15 @@ https://kishindowild.com/`;
 
       const isRadio = grid.dataset.type === 'radio';
       if (isRadio) {
+        const guestMatch=/^HasGuest([2-4])$/.exec(grid.dataset.field||'');
+        if(guestMatch && State.activeSession && Number(guestMatch[1])<=getSuiteGuestCount(State.activeSession.booking,State.activeSession.suite) &&
+          card.querySelector('input[type="radio"]')?.value==='No'){
+          e.preventDefault();
+          const yes=grid.querySelector('input[value="Yes"]');
+          if(yes)yes.checked=true;
+          State.formData[grid.dataset.field]='Yes';
+          return;
+        }
         grid.querySelectorAll('.option-card').forEach(c => c.classList.remove('selected'));
         card.classList.add('selected');
         const r = card.querySelector('input[type="radio"]');
@@ -2511,6 +2589,30 @@ https://kishindowild.com/`;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return "";
     const parsed = new Date(date + "T00:00:00Z");
     return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date ? date : "";
+  }
+
+  function strictImportBirthDate(value) {
+    if (value == null || String(value).trim() === "") return "";
+    const raw = String(value).trim();
+    const numeric = typeof value === "number" || /^\d{5}(?:\.\d+)?$/.test(raw);
+    let date = "";
+    if (numeric) {
+      const serial = Math.floor(Number(value));
+      if (serial < 61 || serial > 65000) return "";
+      date = new Date(Date.UTC(1899,11,30) + serial * 86400000).toISOString().slice(0,10);
+    } else {
+      // Require a four-digit year so an older guest is not accidentally made a child.
+      if (!/\b\d{4}\b/.test(raw) || /^(?:\d{4})$/.test(raw)) return "";
+      date = strictImportDate(value);
+      if (!date) {
+        const match = raw.match(/^(\d{1,2})[- ]([A-Za-z]{3,9})[- ](\d{4})$/);
+        if (match) {
+          const month = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'].indexOf(match[2].toLowerCase().slice(0,3))+1;
+          if (month) date = strictImportDate(match[3]+'-'+String(month).padStart(2,'0')+'-'+match[1].padStart(2,'0'));
+        }
+      }
+    }
+    return date && date <= new Date().toISOString().slice(0,10) ? date : "";
   }
 
   function nextImportDay(date) {
@@ -3269,7 +3371,7 @@ https://kishindowild.com/`;
         fill(response, k("Type"), clean(guestTypeIdx));
         for (let i = 2; i <= slot; i++) fill(response, `HasGuest${i}`, "Yes");
         fill(response, k("Nationality"), clean(countryIdx));
-        fill(response, k("DOB"), strictImportDate(cols[dobIdx]));
+        fill(response, k("DOB"), strictImportBirthDate(cols[dobIdx]));
         const importHealth = (value, detailField, flagField, totalFlag) => {
           if (importBlank(value)) return;
           const detail = k(detailField), flag = k(flagField);
@@ -3325,12 +3427,16 @@ https://kishindowild.com/`;
         const counts = (booking.suites || []).map(s => Number(s.guestCount));
         if (counts.length && counts.every(count => Number.isFinite(count) && count > 0)) fill(booking, "guestCount", counts.reduce((a,b)=>a+b,0));
         if (!rowChanged) { preservedGuestRows++; continue; }
-        const alreadyComplete = response.Status === "Complete" || suite.status === "Complete";
         if (responseChanged) {
-          if (!alreadyComplete && (importBlank(suite.status) || suite.status === "Pending")) { suite.status = "Partial"; bookingChanged = true; }
-          dirty.set(targetSuite, { response, alreadyComplete });
+          dirty.set(targetSuite,{response});
         }
         linkedForBooking++;
+      }
+      for(const [targetSuite,entry] of dirty){
+        const assignedSuite=booking.suites.find(s=>s.name===targetSuite);
+        const completion=evaluateSuiteCompletion(booking,assignedSuite,entry.response);
+        entry.isComplete=completion.status==='Complete';
+        if(assignedSuite.status!==completion.status){assignedSuite.status=completion.status;bookingChanged=true;}
       }
       // Persist the suite assignment/status first, under the original booking version.
       // Responses are also guarded by their own versions.
@@ -3341,8 +3447,8 @@ https://kishindowild.com/`;
         booking.auditLog.push({ action: "Filled missing reservation fields from NightsBridge", by: actorEmail, at: now });
         await DataStore.saveImportBooking(booking);
       }
-      for (const [targetSuite, { response, alreadyComplete }] of dirty) {
-        await DataStore.saveImportResponse(booking.nbid, targetSuite, response, alreadyComplete);
+      for (const [targetSuite, { response, isComplete }] of dirty) {
+        await DataStore.saveImportResponse(booking.nbid, targetSuite, response, isComplete);
       }
       guestsLinkedCount += linkedForBooking;
       processed += rows.length;
@@ -3821,6 +3927,10 @@ Some earlier records may already have been saved. Correct the issue, then retry 
     },
     updateDynamicGuestNames,
     toggleGuestBlock(guestNum, show) {
+      if(!show && State.activeSession && guestNum<=getSuiteGuestCount(State.activeSession.booking,State.activeSession.suite)){
+        show=true;
+        alert('This guest is included in your reservation. Please contact Reservations if your guest count has changed.');
+      }
       State.formData[`HasGuest${guestNum}`] = show ? "Yes" : "No";
       const optionsGrid = document.querySelector(`.options-grid[data-field="HasGuest${guestNum}"]`);
       optionsGrid?.querySelectorAll('.option-card').forEach(card => card.classList.remove('selected'));
@@ -4298,6 +4408,9 @@ Some earlier records may already have been saved. Correct the issue, then retry 
     async logout() {
       State.activeSession = null;
       State.formData = {};
+      State.staffBookings=[];
+      State.staffCompletion=new Map();
+      State.showMissingFields=false;
       resetGuestFormFields();
       DataStore.guestSession = false;
       DataStore.guestToken = null;

@@ -8,7 +8,7 @@ function harness(options = {}) {
   const notices = [];
   const doc = { addEventListener() {}, getElementById: () => null };
   const window = { location: { hostname: 'localhost', origin: 'https://test.example', pathname: '/admin' } };
-  const source = readFileSync(new URL('../app.js', import.meta.url), 'utf8').replace(/\}\)\(\);\s*$/, `
+  const source = readFileSync(new URL('../common/completion.js', import.meta.url), 'utf8') + "\n" + readFileSync(new URL('../app.js', import.meta.url), 'utf8').replace(/\}\)\(\);\s*$/, `
     window.__test = { detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview, buildOperationsSummary, renderRoomingDetailCards, buildImportRoster, resetGuestFormFields, fillImportField, fillMissingStay, generatePin, suitePinInventory, allocateSuitePins, duplicateSuitePinGroups, buildFullExport, createFullExportWorkbook, downloadJSON };
     loadStaffDashboard = async () => { State.staffBookings = await DataStore.getBookings(); };
     closeNightsBridgeModal = () => {};
@@ -421,8 +421,9 @@ test('reimport only fills empty fields and preserves dates, room configuration, 
   h.State.pendingParsedColumns=h.detectNightsBridgeColumns([[...headers,'Special Instructions','Phone','Special Occasions','Email','Booking Status'],row]);
   await h.processNightsBridgeImport();
   assert.equal(ui.status.dataset.kind,'success');
-  for (const [key,val] of Object.entries(answers)) if(key!=='Guest1Nationality') assert.equal(h.responses.get('87654321_Tibo')[key],val,key);
+  for (const [key,val] of Object.entries(answers)) if(!['Guest1Nationality','Status'].includes(key)) assert.equal(h.responses.get('87654321_Tibo')[key],val,key);
   assert.equal(h.responses.get('87654321_Tibo').Guest1Nationality,'Dutch');
+  assert.equal(h.responses.get('87654321_Tibo').Status,'Partial');
   assert.equal(h.responses.get('87654321_Tibo').Guest1DietaryRequirements,undefined);
   assert.equal(h.responses.get('87654321_Tibo').Guest1InsuranceDetails,'Test insurance');
   for(const [key,value] of Object.entries({stage:'Fully Paid',contactEmail:'existing@example.test',checkIn:'2028-01-05',checkOut:'2028-01-08',lastNight:'2028-01-07',nights:3,guestCount:2})) assert.equal(existing[key],value);
@@ -759,4 +760,36 @@ test('export preserves unallocated response data instead of silently dropping it
  assert.equal(suites.rows.length,1);
  assert.equal(suites.rows[0][suites.columns.indexOf('Suite Allocated')],false);
  assert.equal(suites.rows[0][suites.columns.indexOf('Form / Guest1FullName')],'Historic Guest');
+});
+
+test('Excel DOB serials before 2000 import as dates of birth without overwriting saved answers',async()=>{
+ const h=harness();
+ const dob= Math.round((Date.UTC(1967,8,7)-Date.UTC(1899,11,30))/86400000);
+ const cols=[...headers,'Date of Birth'];
+ h.State.pendingParsedColumns=h.detectNightsBridgeColumns([cols,[...sample,dob]]);
+ await h.processNightsBridgeImport();
+ assert.equal(h.responses.get('87654321_Tibo').Guest1DOB,'1967-09-07');
+ h.State.pendingParsedColumns=h.detectNightsBridgeColumns([cols,[...sample,'1980-01-01']]);
+ await h.processNightsBridgeImport();
+ assert.equal(h.responses.get('87654321_Tibo').Guest1DOB,'1967-09-07');
+});
+
+test('staff detail and operations report identify outstanding fields and per-guest safety details',()=>{
+ const h=harness(),b={nbid:'87654321',checkIn:'2027-01-01',checkOut:'2027-01-03',guestCount:2,suites:[{name:'Tibo',guestCount:2,status:'Complete',bedConfig:'King Bed'}]};
+ const r={nbid:b.nbid,suite:'Tibo',Status:'Complete',Guest1FullName:'Example Guest',Guest1HasMed:'Yes',Guest1MedicalConditions:'Example allergy',Guest1HasDiet:'Yes',Guest1DietaryRequirements:'Example diet',Guest2FullName:'Other Guest',RoomConfiguration:'Twin Beds'};
+ const el={innerHTML:''};h.doc.getElementById=()=>el;
+ h.renderRoomingDetailCards(b,[r]);
+ assert.match(el.innerHTML,/Form status:<\/strong> Partial/);
+ assert.match(el.innerHTML,/Guest 2: date of birth/);
+ assert.match(el.innerHTML,/Guest 2: nationality/);
+ assert.match(el.innerHTML,/Example allergy/);
+ const summary=h.buildOperationsSummary(b,[r]);
+ assert.match(summary,/Example Guest - Example allergy/);
+ assert.match(summary,/Example Guest - Example diet/);
+ assert.match(summary,/Other Guest - medical declaration\/details outstanding/);
+ assert.match(summary,/Tibo - Twin Beds/);
+ const {tables}=h.buildFullExport({bookings:[{nbid:b.nbid,booking_data:b}],responses:[{nbid:b.nbid,suite:'Tibo',status:'Complete',response_data:r}]});
+ const table=tables.find(t=>t.name==='Suites & All Form Fields');
+ assert.equal(table.rows[0][table.columns.indexOf('Suite Form Status')],'Partial');
+ assert.ok(table.rows[0][table.columns.indexOf('Outstanding Mandatory Fields')].includes('Guest 2: date of birth'));
 });

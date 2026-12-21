@@ -204,7 +204,9 @@ export async function requireGuestSession(request, supabase) {
   }
   return {
     nbid: String(session.nbid),
-    suite: String(session.suite)
+    suite: String(session.suite),
+    booking: current.booking,
+    suiteRecord: current.suite
   };
 }
 

@@ -43,7 +43,7 @@ test('saves guest responses without requiring notification credentials', async (
           Status: 'Complete',
           updatedAt: 'forged'
         },
-        isComplete: false
+        isComplete: true
       })
     });
     const response = await onRequestPost({
@@ -59,6 +59,8 @@ test('saves guest responses without requiring notification credentials', async (
     assert.equal(result.ok, true);
     assert.equal(typeof result.updatedAt, 'string');
     assert.equal(result.notificationSent, false);
+    assert.equal(result.completion.status, 'Partial');
+    assert.ok(result.completion.outstanding.some(item=>item.field==='Guest1DOB'));
     assert.deepEqual(savedResponse.p_response, { Guest1FullName: 'Alex Guest' });
     assert.equal(savedResponse.p_nbid, '1234');
     assert.equal(savedResponse.p_suite, 'Tibo');
@@ -91,4 +93,25 @@ test('a pre-fix guest token and a token issued for a subsequently changed or amb
     assert.equal((await onRequestPost({request:make(`v2_${nonce}_${tag}`),env})).status,401);
     assert.equal(writes,0);
   }finally{globalThis.fetch=original;}
+});
+
+test('server marks a genuinely complete response Complete even when client sends isComplete false',async()=>{
+ const originalFetch=globalThis.fetch,originalInfo=console.info;
+ console.info=()=>{};
+ const nonce='a'.repeat(43),tag=createHash('sha256').update(nonce+':1234567').digest('hex').slice(0,12);
+ let saved;
+ globalThis.fetch=async(input,options)=>{
+   const url=new URL(input);
+   if(url.pathname==='/rest/v1/guest_sessions')return Response.json({nbid:'1234',suite:'Tibo',expires_at:new Date(Date.now()+60000).toISOString()});
+   if(url.pathname==='/rest/v1/bookings')return Response.json([{nbid:'1234',booking_data:{nbid:'1234',checkIn:'2027-04-01',checkOut:'2027-04-03',suites:[{name:'Tibo',pin:'1234-567',guestCount:1}]}}]);
+   if(url.pathname==='/rest/v1/rpc/save_guest_response'){saved=JSON.parse(options.body);return Response.json(new Date().toISOString());}
+   throw new Error('Unexpected request');
+ };
+ try{
+   const request=new Request('https://test.example/api/guest/response',{method:'POST',headers:{Authorization:'Bearer v2_'+nonce+'_'+tag,'Content-Type':'application/json'},body:JSON.stringify({isComplete:false,response:{PrimaryEmail:'guest@example.com',CheckInDate:'2027-04-01',CheckOutDate:'2027-04-03',Guest1FullName:'Synthetic Guest',Guest1VisitedBefore:'No',Guest1DOB:'1970-01-01',Guest1Nationality:'Canadian',Guest1HasDiet:'No',Guest1HasMed:'No',RoomConfiguration:'King Bed',TransportMethod:['Transfer'],ArrivalDetails:'Transfer 10:00',DepartureDetails:'Return 09:00',CheckInTime:'14h00',GuestContactNumbers:'+00 123456789'}})});
+   const result=await onRequestPost({request,env:{SUPABASE_URL:'https://test-project.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'test-service-role-key'}});
+   assert.equal(result.status,200);
+   assert.equal((await result.json()).completion.status,'Complete');
+   assert.equal(saved.p_is_complete,true);
+ }finally{globalThis.fetch=originalFetch;console.info=originalInfo;}
 });

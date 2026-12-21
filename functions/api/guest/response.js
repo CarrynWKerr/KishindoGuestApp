@@ -1,3 +1,5 @@
+import '../../../common/completion.js';
+const { evaluateSuiteCompletion } = globalThis.KishindoCompletion;
 import {
   assertSameOrigin,
   errorResponse,
@@ -25,7 +27,9 @@ export async function onRequestGet({ request, env }) {
       .eq('suite', session.suite)
       .maybeSingle();
     if (error) throw error;
-    return jsonResponse({ response: data?.response_data || null });
+    const saved = data?.response_data || null;
+    const completion = evaluateSuiteCompletion(session.booking,session.suiteRecord,saved);
+    return jsonResponse({ response:saved ? {...saved,Status:completion.status} : null, completion });
   } catch (error) {
     return errorResponse(error, 'Guest response read');
   }
@@ -38,14 +42,17 @@ export async function onRequestPost({ request, env }) {
     const session = await requireGuestSession(request, supabase);
     const data = await parseJsonRequest(request);
     const response = validateGuestResponse(data);
-    const result = await saveGuestResponse(supabase, session, response, data.isComplete === true);
+    // The browser cannot mark an unfinished suite complete by forging isComplete.
+    const completion = evaluateSuiteCompletion(session.booking,session.suiteRecord,response);
+    const isComplete = completion.status === 'Complete';
+    const result = await saveGuestResponse(supabase, session, response, isComplete);
     let notificationSent = false;
     if (env.RESEND_API_KEY && env.RESEND_FROM_EMAIL) {
       try {
         await sendGuestEditNotification(env, {
           nbid: session.nbid,
           suite: session.suite,
-          isComplete: data.isComplete === true,
+          isComplete,
           updatedAt: result.updatedAt,
           staffUrl: new URL('/staff.html', request.url).href
         });
@@ -55,13 +62,13 @@ export async function onRequestPost({ request, env }) {
         console.error('[guest-api] saved guest response but could not notify Reservations', error.message);
         return jsonResponse({
           error: 'Your answers were saved, but Reservations could not be notified. Please retry or contact the lodge.',
-          saved: true
+          saved: true, completion
         }, 502);
       }
     } else {
       console.info('[guest-api] saved guest response without email notification; Resend is not configured');
     }
-    return jsonResponse({ ok: true, updatedAt: result.updatedAt, notificationSent });
+    return jsonResponse({ ok: true, updatedAt: result.updatedAt, notificationSent, completion });
   } catch (error) {
     return errorResponse(error, 'Guest response save');
   }

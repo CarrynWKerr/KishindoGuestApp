@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import '../common/completion.js';
+const {evaluateSuiteCompletion: evaluate}=globalThis.KishindoCompletion;
+const suite={name:'Tibo',guestCount:2};
+const booking={checkIn:'2027-04-01',checkOut:'2027-04-03',guestCount:3,suites:[suite,{name:'Ussuri',guestCount:1}]};
+function full(){
+  const form={PrimaryEmail:'guest@example.com',CheckInDate:booking.checkIn,CheckOutDate:booking.checkOut,HasGuest2:'Yes',RoomConfiguration:'Twin Beds',TransportMethod:['Private transfer'],ArrivalDetails:'Transfer pickup 10:00',DepartureDetails:'Return shuttle 09:00',CheckInTime:'14h00',GuestContactNumbers:'+00 123456789'};
+  for(let i=1;i<=2;i++)Object.assign(form,{['Guest'+i+'FullName']:'Synthetic Guest '+i,['Guest'+i+'VisitedBefore']:'No',['Guest'+i+'DOB']:'1975-04-03',['Guest'+i+'Nationality']:'Canadian',['Guest'+i+'HasDiet']:'No',['Guest'+i+'HasMed']:'No'});
+  return form;
+}
+test('all mandatory answers for both allocated guests make a suite complete, without optional answers',()=>{
+ const result=evaluate(booking,suite,full());assert.equal(result.status,'Complete');assert.equal(result.completed,result.required);assert.deepEqual(result.outstanding,[]);
+});
+test('no saved responses is Pending; a stale Complete flag cannot override missing required fields',()=>{
+ assert.equal(evaluate(booking,suite,null).status,'Pending');
+ assert.equal(evaluate(booking,suite,{Status:'Complete'}).status,'Pending');
+ const form=full();delete form.Guest2DOB;delete form.Guest2Nationality;delete form.DepartureDetails;form.Status='Complete';
+ const result=evaluate(booking,suite,form);assert.equal(result.status,'Partial');
+ assert.deepEqual(result.outstanding.map(x=>x.field),['Guest2DOB','Guest2Nationality','DepartureDetails']);
+});
+test('declaring a medical condition or dietary need requires actual information; No is a real answer',()=>{
+ const form=full();form.Guest2HasDiet='Yes';form.Guest2HasMed='Yes';form.Guest2MedicalConditions='TBC';
+ assert.deepEqual(evaluate(booking,suite,form).outstanding.map(x=>x.field),['Guest2DietaryRequirements','Guest2MedicalConditions']);
+ form.Guest2DietaryRequirements='Example diet';form.Guest2MedicalConditions='Example condition';assert.equal(evaluate(booking,suite,form).status,'Complete');
+ form.Guest2HasMed='No';assert.equal(evaluate(booking,suite,form).outstanding[0].field,'Guest2HasMedConflict');
+});
+test('allocated guests cannot be omitted by selecting No',()=>{
+ const form=full();form.HasGuest2='No';delete form.Guest2FullName;
+ const result=evaluate(booking,suite,form);assert.equal(result.guestCount,2);assert.equal(result.status,'Partial');
+ assert.ok(result.outstanding.some(x=>x.field==='HasGuest2'));assert.ok(result.outstanding.some(x=>x.field==='Guest2FullName'));
+});
+test('valid dates and actual nationality and travel information are required',()=>{
+ const form=full();form.Guest1DOB='1975-02-30';form.Guest2DOB='2099-01-01';form.Guest1Nationality='TBC';form.CheckOutDate='2027-04-02';form.ArrivalDetails='To be advised';form.DepartureDetails='N/A';
+ const missing=evaluate(booking,suite,form).outstanding.map(x=>x.field);
+ for(const f of ['Guest1DOB','Guest2DOB','Guest1Nationality','CheckOutDate','ArrivalDetails','DepartureDetails'])assert.ok(missing.includes(f),f);
+});
+test('a single guest in a separate suite is not required to fill in other suite guests',()=>{
+ const form=full();for(const k of Object.keys(form))if(k.startsWith('Guest2')||k==='HasGuest2')delete form[k];
+ assert.equal(evaluate(booking,booking.suites[1],form).status,'Complete');assert.equal(evaluate(booking,suite,form).status,'Partial');
+});
+test('celebration details are mandatory only when a celebration is selected',()=>{
+ const form=full();form.ReasonsForStay=['A special occasion or celebration'];
+ assert.equal(evaluate(booking,suite,form).outstanding[0].field,'SpecialOccasions');
+ form.SpecialOccasions='Anniversary';assert.equal(evaluate(booking,suite,form).status,'Complete');
+});
+test('legacy per-guest arrival and departure details count only when supplied for every allocated guest',()=>{
+ const form=full();delete form.ArrivalDetails;delete form.DepartureDetails;form.Guest1ArrivalDetails='Pickup 09:00';form.Guest1DepartureDetails='Pickup 10:00';
+ assert.deepEqual(evaluate(booking,suite,form).outstanding.map(x=>x.field),['ArrivalDetails','DepartureDetails']);
+ form.Guest2ArrivalDetails='Pickup 09:00';form.Guest2DepartureDetails='Pickup 10:00';
+ assert.equal(evaluate(booking,suite,form).status,'Complete');
+});
