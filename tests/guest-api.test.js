@@ -101,7 +101,7 @@ test('guest PIN API completes lookup and creates an authenticated suite session'
     assert.equal(result.status,200);
     const data=await result.json();
     assert.equal(data.nbid,'12340001'); assert.equal(data.suite,'Tibo');
-    assert.match(data.guestToken,/^[A-Za-z0-9_-]{43}$/);
+    assert.match(data.guestToken,/^v2_[A-Za-z0-9_-]{43}_[0-9a-f]{12}$/);
     assert.deepEqual(calls,['/rest/v1/rpc/consume_guest_pin_attempt','/rest/v1/bookings','/rest/v1/rpc/create_guest_session']);
     calls.length=0;
     const invalid=await verifyGuestPin({request:makeRequest('1234-568'),env});
@@ -121,4 +121,31 @@ test('guest session exposes suite guest count only, even for legacy multi-suite 
   booking.suites[1].guestCount=3;
   assert.equal(publicGuestSession(booking,booking.suites[1]).booking.guestCount,3);
   assert.equal(JSON.stringify(second).includes('Tibo'),false);
+});
+
+test('ambiguous PIN is rejected within the same booking and across bookings with the same prefix', () => {
+  const first={nbid:'12340001',suites:[{name:'Tibo',pin:'1234-321'},{name:'Ussuri',pin:'1234-321'},{name:'Zaria',pin:'1234-654'}]};
+  assert.equal(findBookingForPin([first],'1234-321'),null);
+  assert.equal(findBookingForPin([first],'1234-654').suite.name,'Zaria');
+  const other={nbid:'12340002',suites:[{name:'Guide',pin:'1234-654'}]};
+  assert.equal(findBookingForPin([first,other],'1234-654'),null);
+});
+
+test('production PIN lookup does not create a guest session when two suites share a PIN',async()=>{
+  const originalFetch=globalThis.fetch;
+  let sessionCalls=0;
+  globalThis.fetch=async input=>{
+    const url=new URL(input);
+    if(url.pathname==='/rest/v1/rpc/consume_guest_pin_attempt')return Response.json(true);
+    if(url.pathname==='/rest/v1/bookings')return Response.json([{nbid:'12340001',booking_data:{suites:[{name:'Tibo',pin:'1234-321'},{name:'Ussuri',pin:'1234-321'}]}}]);
+    if(url.pathname==='/rest/v1/rpc/create_guest_session'){sessionCalls++;return Response.json(null);}
+    throw new Error('Unexpected request');
+  };
+  try {
+    const env={SUPABASE_URL:'https://test-project.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'test-service-role-key'};
+    const request=new Request('https://test.example/api/guest/verify-pin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin:'1234-321'})});
+    const response=await verifyGuestPin({request,env});
+    assert.equal(response.status,401);
+    assert.equal(sessionCalls,0);
+  }finally{globalThis.fetch=originalFetch;}
 });

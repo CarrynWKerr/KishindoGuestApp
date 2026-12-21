@@ -7,7 +7,8 @@ import {
   jsonResponse,
   parseJsonRequest,
   publicGuestSession,
-  findBookingForPin
+  findBookingForPin,
+  bookingsForPinPrefix
 } from '../../_shared/guest.js';
 import { createSupabaseAdmin } from '../../_shared/supabase.js';
 
@@ -22,15 +23,8 @@ export async function onRequestPost({ request, env }) {
 
     const supabase = createSupabaseAdmin(env);
     await consumePinAttempt(request, supabase);
-    const { data: rows, error } = await supabase
-      .from('bookings')
-      .select('nbid, booking_data')
-      .eq('pin_prefix', pin.slice(0, 4));
-    if (error) throw error;
-    const match = findBookingForPin(rows.map(row => ({
-      ...row.booking_data,
-      nbid: row.booking_data.nbid ?? row.nbid
-    })), pin);
+    const bookings = await bookingsForPinPrefix(supabase, pin.slice(0, 4));
+    const match = findBookingForPin(bookings, pin);
     if (!match) {
       throw new ApiError(401, 'Invalid PIN. Check your welcome email or contact Reservations.');
     }

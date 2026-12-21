@@ -52,18 +52,33 @@ export async function parseJsonRequest(request) {
 }
 
 export function findBookingForPin(bookings, pin) {
-  const digitsOnlyPin = pin.replace(/\D/g, '');
+  const digitsOnlyPin = String(pin || '').replace(/\D/g, '');
+  if (digitsOnlyPin.length !== 7) return null;
+  let found = null;
   for (const booking of bookings) {
     const expectedPrefix = String(booking.nbid || '').replace(/\D/g, '').slice(0, 4).padStart(4, '0');
     if (digitsOnlyPin.slice(0, 4) !== expectedPrefix) continue;
     for (const suite of booking.suites || []) {
-      const storedPin = String(suite.pin || '').trim();
-      if (storedPin === pin || storedPin.replace(/\D/g, '') === digitsOnlyPin) {
-        return { booking, suite };
-      }
+      const storedPin = String(suite.pin || '').replace(/\D/g, '');
+      if (storedPin !== digitsOnlyPin) continue;
+      // Never guess which room the guest intended. An ambiguous PIN is invalid.
+      if (found) return null;
+      found = { booking, suite };
     }
   }
-  return null;
+  return found;
+}
+
+export async function bookingsForPinPrefix(supabase, prefix) {
+  const bookings = [];
+  for (let offset = 0; ; offset += 500) {
+    const {data, error} = await supabase.from('bookings').select('nbid, booking_data')
+      .eq('pin_prefix', prefix).order('nbid').range(offset, offset + 499);
+    if (error) throw error;
+    bookings.push(...data.map(row => ({ ...row.booking_data, nbid: row.nbid })));
+    if (data.length < 500) break;
+  }
+  return bookings;
 }
 
 export function publicGuestSession(booking, suite) {
@@ -143,7 +158,13 @@ export async function consumePinAttempt(request, supabase) {
 }
 
 export async function createGuestSession(supabase, booking, suite) {
-  const sessionToken = randomToken();
+  // Versioned tokens invalidate sessions issued before the duplicate-PIN fix.
+  // The tag also binds the token to the exact suite PIN, so a PIN change
+  // immediately invalidates that suite's previously issued sessions.
+  const nonce = randomToken();
+  const pin = String(suite.pin || '').replace(/\D/g, '');
+  const tag = (await sha256Hex(nonce + ':' + pin)).slice(0, 12);
+  const sessionToken = `v2_${nonce}_${tag}`;
   const sessionId = await sha256Hex(sessionToken);
   const expiresAt = new Date(Date.now() + GUEST_SESSION_LIFETIME_MS);
   const { error } = await supabase.rpc('create_guest_session', {
@@ -157,8 +178,8 @@ export async function createGuestSession(supabase, booking, suite) {
 }
 
 export async function requireGuestSession(request, supabase) {
-  const match = /^Bearer ([A-Za-z0-9_-]{40,64})$/.exec(request.headers.get('Authorization') || '');
-  if (!match) throw new ApiError(401, 'A valid guest session is required.');
+  const match = /^Bearer (v2_([A-Za-z0-9_-]{43})_([0-9a-f]{12}))$/.exec(request.headers.get('Authorization') || '');
+  if (!match) throw new ApiError(401, 'Your guest session has expired. Please enter your PIN again.');
 
   const sessionId = await sha256Hex(match[1]);
   const { data: session, error } = await supabase
@@ -170,6 +191,16 @@ export async function requireGuestSession(request, supabase) {
   if (error) throw error;
   if (!session) {
     throw new ApiError(401, 'Your guest session has expired. Please enter your PIN again.');
+  }
+  const prefix = String(session.nbid).replace(/\D/g, '').slice(0, 4).padStart(4, '0');
+  const bookings = await bookingsForPinPrefix(supabase, prefix);
+  const booking = bookings.find(b => String(b.nbid) === String(session.nbid));
+  const suite = booking?.suites?.find(s => s.name === session.suite);
+  const pin = String(suite?.pin || '').replace(/\D/g, '');
+  const current = findBookingForPin(bookings, pin);
+  const tag = (await sha256Hex(match[2] + ':' + pin)).slice(0, 12);
+  if (!current || String(current.booking.nbid) !== String(session.nbid) || current.suite.name !== session.suite || tag !== match[3]) {
+    throw new ApiError(401, 'Your suite PIN has changed or is unavailable. Please sign in again or contact Reservations.');
   }
   return {
     nbid: String(session.nbid),
