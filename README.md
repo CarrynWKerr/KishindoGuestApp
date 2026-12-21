@@ -21,7 +21,7 @@ Faithfully styled after the official **Kishindo 2026–2027 Rack Rate Card** and
 
 ## Deployment and Supabase Setup
 
-The original production URL is [https://kishindo-guests.pages.dev](https://kishindo-guests.pages.dev). It currently serves an older Firebase-backed build. The new version keeps this URL and starts with an empty Supabase database; existing Firebase bookings and guest responses are intentionally not imported, and the Firebase project is left untouched. Deployment requires Cloudflare credentials for the account that owns the Pages project.
+The new empty Supabase version is live at [https://kishindo-guests-1kc.pages.dev](https://kishindo-guests-1kc.pages.dev). The original URL, [https://kishindo-guests.pages.dev](https://kishindo-guests.pages.dev), still serves the older Firebase-backed build because the configured Cloudflare credentials deploy to a different account. Existing Firebase bookings and guest responses were intentionally not imported, and the Firebase project is left untouched. To move the new version to the original URL, use Cloudflare credentials for the account that owns that Pages project.
 
 ### Configured Supabase project
 
@@ -50,7 +50,7 @@ The importer upserts records and does not clear existing Supabase data. Never co
 
 ### GitHub Actions deployment
 
-Every push to `main` publishes the frontend and Pages Functions to the existing Cloudflare Pages project. The Supabase URL, publishable key, service-role key, and database password are configured as repository Actions secrets. The existing Cloudflare token and account-ID secrets are also present; verify they own the original Pages project before deploying.
+Every push to `main` publishes the frontend and Pages Functions to the configured Cloudflare Pages project. The Supabase URL, publishable key, service-role key, and database password are configured as repository Actions secrets. The current Cloudflare token and account-ID secrets publish to `kishindo-guests-1kc.pages.dev`; replace them with credentials for the original Pages project account to move the app to `kishindo-guests.pages.dev`.
 
 The deployment workflow syncs the service-role key to Cloudflare Pages as a secret. Do not expose it in browser code or commit it. The deployment fails explicitly if required secrets are missing. Email notifications remain optional and paused; to enable them later, add `RESEND_API_KEY` as a Cloudflare Pages secret and `RESEND_FROM_EMAIL` as a production variable.
 

@@ -163,6 +163,7 @@ site_url = "https://kishindo-guests.pages.dev"
 # A list of *exact* URLs that auth providers are permitted to redirect to post authentication.
 additional_redirect_urls = [
   "https://kishindo-guests.pages.dev/staff.html",
+  "https://kishindo-guests-1kc.pages.dev/staff.html",
   "http://localhost:8000/staff.html",
 ]
 # How long tokens are valid for, in seconds. Defaults to 3600 (1 hour), maximum 604,800 (1 week).
