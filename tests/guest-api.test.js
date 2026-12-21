@@ -45,7 +45,7 @@ test('returns only public booking and suite details after PIN validation', () =>
     checkOut: '2026-01-03',
     nights: 2,
     guestCount: 2,
-    suites: [{ name: 'Tibo', guestCount: undefined, bedConfig: undefined }]
+    suites: [{ name: 'Tibo', guestCount: 2, bedConfig: undefined }]
   });
   assert.equal(JSON.stringify(session).includes(booking.contactEmail), false);
   assert.equal(JSON.stringify(session).includes('1234-567'), false);
@@ -111,4 +111,14 @@ test('guest PIN API completes lookup and creates an authenticated suite session'
   } finally {
     globalThis.fetch=originalFetch;
   }
+});
+
+test('guest session exposes suite guest count only, even for legacy multi-suite bookings with no suite count', () => {
+  const booking={nbid:'12345678',guestCount:4,suites:[{name:'Tibo'},{name:'Ussuri'}]};
+  const second=publicGuestSession(booking,booking.suites[1]);
+  assert.equal(second.booking.guestCount,2);
+  assert.deepEqual(second.booking.suites.map(s=>[s.name,s.guestCount]),[['Ussuri',2]]);
+  booking.suites[1].guestCount=3;
+  assert.equal(publicGuestSession(booking,booking.suites[1]).booking.guestCount,3);
+  assert.equal(JSON.stringify(second).includes('Tibo'),false);
 });

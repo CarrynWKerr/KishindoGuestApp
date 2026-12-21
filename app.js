@@ -203,6 +203,91 @@
       }
     },
 
+    async getImportBookings() {
+      if (!this.db) return this.getBookings();
+      this.importBookingVersions = new Map();
+      this.importResponseVersions = new Map();
+      const bookings = [];
+      for (let offset = 0; ; offset += 500) {
+        const { data, error } = await this.db.from('bookings')
+          .select('nbid,booking_data,updated_at').order('nbid').range(offset, offset + 499);
+        if (error) throw error;
+        for (const row of data) {
+          this.importBookingVersions.set(String(row.nbid), row.updated_at);
+          bookings.push(row.booking_data);
+        }
+        if (data.length < 500) break;
+      }
+      return bookings;
+    },
+
+    async saveImportBookings(bookings, progress = () => {}) {
+      if (!this.db) return this.saveBookings(bookings, progress);
+      const newBookings = bookings.filter(b => !this.importBookingVersions.has(String(b.nbid)));
+      const existing = bookings.filter(b => this.importBookingVersions.has(String(b.nbid)));
+      let done = 0;
+      for (let i = 0; i < newBookings.length; i += 40) {
+        const batch = newBookings.slice(i, i + 40);
+        const { data, error } = await this.db.from('bookings')
+          .insert(batch.map(b => ({ nbid: String(b.nbid), booking_data: b })))
+          .select('nbid,updated_at');
+        if (error) throw error;
+        if (data.length !== batch.length) throw new Error('Could not verify every new booking. Retry the import.');
+        for (const row of data) this.importBookingVersions.set(String(row.nbid), row.updated_at);
+        done += batch.length;
+        progress(done, bookings.length);
+      }
+      for (const booking of existing) {
+        await this.saveImportBooking(booking);
+        progress(++done, bookings.length);
+      }
+    },
+
+    async saveImportBooking(booking) {
+      if (!this.db) return this.saveBooking(booking);
+      const nbid = String(booking.nbid);
+      const version = this.importBookingVersions.get(nbid);
+      if (!version) throw new Error('Booking changed while importing. Refresh and retry; existing information was not overwritten.');
+      const { data, error } = await this.db.from('bookings')
+        .update({ booking_data: booking }).eq('nbid', nbid).eq('updated_at', version)
+        .select('updated_at').maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error('A reservation changed during import. Retry to fill any fields that are still blank.');
+      this.importBookingVersions.set(nbid, data.updated_at);
+    },
+
+    async getImportResponse(nbid, suite) {
+      if (!this.db) return this.getResponse(nbid, suite);
+      const key = JSON.stringify([String(nbid), suite]);
+      const { data, error } = await this.db.from('responses')
+        .select('response_data,status,updated_at').eq('nbid', String(nbid)).eq('suite', suite).maybeSingle();
+      if (error) throw error;
+      this.importResponseVersions.set(key, data?.updated_at ?? null);
+      return data ? { ...data.response_data, Status: data.status } : null;
+    },
+
+    async saveImportResponse(nbid, suite, response, isComplete) {
+      if (!this.db) return this.saveResponse(nbid, suite, response, isComplete);
+      const key = JSON.stringify([String(nbid), suite]);
+      if (!this.importResponseVersions.has(key)) throw new Error('Missing response version; retry the import.');
+      const version = this.importResponseVersions.get(key);
+      const updatedAt = new Date().toISOString();
+      const status = isComplete ? 'Complete' : 'Partial';
+      const row = {
+        nbid: String(nbid), suite, status, updated_at: updatedAt,
+        response_data: { ...response, nbid: String(nbid), suite, Status: status, updatedAt }
+      };
+      // Staff-only RLS permits these writes. A timestamp guard avoids overwriting
+      // an answer another guest or staff member saved after the import read it.
+      let query = this.db.from('responses');
+      query = version === null ? query.insert(row) : query.update(row)
+        .eq('nbid', String(nbid)).eq('suite', suite).eq('updated_at', version);
+      const { data, error } = await query.select('updated_at').maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error('A guest updated their form during import. Retry to fill remaining blank fields.');
+      this.importResponseVersions.set(key, data.updated_at);
+    },
+
     async renameBookingNbid(oldNbid, updatedBooking) {
       updatedBooking.stage = normalizeBookingStage(updatedBooking.stage);
       const oldKey = String(oldNbid);
@@ -294,10 +379,25 @@
       localStorage.setItem('kishindo_responses', JSON.stringify(responses));
     },
 
+    async countBookingsForClear() {
+      if (!this.db) return (await this.getBookings()).length;
+      const { count, error } = await this.db.from('bookings').select('nbid', { count: 'exact', head: true });
+      if (error) throw error;
+      if (!Number.isInteger(count)) throw new Error('Could not verify the number of bookings to clear.');
+      return count;
+    },
+
     async clearAllBookings() {
       if (this.db) {
-        const { error } = await this.db.rpc('clear_all_bookings');
+        const role = await this.getUserRole();
+        if (role !== 'admin') throw new Error('Administrator access is required.');
+        // The database's admin-only DELETE policy also independently authorizes this operation.
+        // All valid NBIDs are nonempty. The explicit filter satisfies safe-update protections.
+        const { error } = await this.db.from('bookings').delete().neq('nbid', '');
         if (error) throw error;
+        const { count, error: countError } = await this.db.from('bookings').select('nbid', { count: 'exact', head: true });
+        if (countError) throw countError;
+        if (count !== 0) throw new Error(`The database still has ${count ?? 'an unknown number of'} reservation(s). No success confirmation was given.`);
         return;
       }
       if (!this.isLocalDevelopment()) {
@@ -483,6 +583,9 @@
     let found = null;
     DataStore.guestSession = false;
     DataStore.guestToken = null;
+    State.activeSession = null;
+    State.formData = {};
+    resetGuestFormFields();
     sessionStorage.removeItem('kishindo_guest_token');
     try {
       if (!DataStore.isLocalDevelopment()) {
@@ -539,6 +642,7 @@
 
     // Success
     State.activeSession = found;
+    resetGuestFormFields();
     let existing;
     try {
       existing = await DataStore.getResponse(found.nbid, found.suite);
@@ -565,7 +669,7 @@
       (count, guestNum) => State.formData[`Guest${guestNum}FullName`] || State.formData[`HasGuest${guestNum}`] === 'Yes' ? guestNum : count,
       1
     );
-    const activeGuestCount = Math.max(suiteGuestCount, savedGuestCount);
+    const activeGuestCount = Math.min(4, Math.max(suiteGuestCount, savedGuestCount));
     let previousGuestEnabled = true;
     for (let guestNum = 2; guestNum <= Math.min(4, activeGuestCount); guestNum++) {
       const field = `HasGuest${guestNum}`;
@@ -683,6 +787,7 @@
   }
 
   function startGuestForm() {
+    resetGuestFormFields();
     evaluateVisibleSections();
     State.currentSectionIndex = 0;
     populateFormFields();
@@ -976,6 +1081,22 @@
     }
   }
 
+  function resetGuestFormFields() {
+    const root = document.getElementById('guestFormScreen');
+    if (!root) return;
+    root.querySelectorAll('input, textarea, select').forEach(input => {
+      if (input.type === 'radio' || input.type === 'checkbox') {
+        input.checked = input.defaultChecked;
+        input.closest('.option-card')?.classList.toggle('selected', input.checked);
+      } else if (input.tagName === 'SELECT') {
+        input.selectedIndex = Array.from(input.options).findIndex(option => option.defaultSelected);
+        if (input.selectedIndex < 0) input.selectedIndex = 0;
+      } else {
+        input.value = input.defaultValue || '';
+      }
+    });
+  }
+
   function populateFormFields() {
     const data = State.formData;
     for (const [key, val] of Object.entries(data)) {
@@ -997,7 +1118,8 @@
       // Checkboxes
       if (Array.isArray(val)) {
         val.forEach(v => {
-          const cb = document.querySelector(`input[type="checkbox"][value="${v}"]`);
+          const grid = document.querySelector(`.options-grid[data-field="${key}"]`);
+          const cb = Array.from(grid?.querySelectorAll('input[type="checkbox"]') || []).find(input => input.value === v);
           if (cb) {
             cb.checked = true;
             cb.closest('.option-card')?.classList.add('selected');
@@ -2495,7 +2617,7 @@ https://kishindowild.com/`;
         <div><strong>Last Night:</strong><br>${makeSelect("lastNightIdx", parsed.lastNightIdx, true)}<small style="display:block;">Check-out = Last Night + 1 day</small></div>
         <div><strong>Check-Out Date:</strong><br>${makeSelect("checkoutIdx", parsed.checkoutIdx, true)}<small style="display:block;">Used when Last Night is blank</small></div>
         <div><strong>Room / Suite:</strong><br>${makeSelect("roomIdx", parsed.roomIdx)}</div>
-        <div><strong>Guest # (if available):</strong><br>${makeSelect("guestNumIdx", parsed.guestNumIdx)}</div>
+        <div><strong>Guest # (per suite, 1–4):</strong><br>${makeSelect("guestNumIdx", parsed.guestNumIdx)}</div>
         <div><strong>Adults:</strong><br>${makeSelect("adultsIdx", parsed.adultsIdx)}</div>
         <div><strong>Children:</strong><br>${makeSelect("childrenIdx", parsed.childrenIdx)}</div>
         <div><strong>Booking Status:</strong><br>${makeSelect("statusIdx", parsed.statusIdx)}</div>
@@ -2757,7 +2879,7 @@ https://kishindowild.com/`;
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:6px 12px; font-size:11px;">
         <div><strong>Join Key · Booking NBID / Nr:</strong><br>${makeSelect("nbidIdx", parsed.nbidIdx)}</div>
         <div><strong>Join Key · Room / Suite:</strong><br>${makeSelect("roomIdx", parsed.roomIdx)}</div>
-        <div><strong>Join Key · Guest # (1–4):</strong><br>${makeSelect("guestNumIdx", parsed.guestNumIdx)}</div>
+        <div><strong>Join Key · Guest # (per suite, 1–4):</strong><br>${makeSelect("guestNumIdx", parsed.guestNumIdx)}</div>
         <div><strong>Guest Type:</strong><br>${makeSelect("guestTypeIdx", parsed.guestTypeIdx)}</div>
         <div><strong>Customer / Client No:</strong><br>${makeSelect("customerNoIdx", parsed.customerNoIdx)}</div>
         ${IMPORT_DETAIL_FIELDS.map(([label, key]) => `<div><strong>${label}:</strong><br>${makeSelect(key, parsed[key])}</div>`).join("")}
@@ -2809,30 +2931,106 @@ https://kishindowild.com/`;
     });
   }
 
+  function importBlank(value) {
+    return value == null || (typeof value === "string" && !value.trim());
+  }
+
+  function fillImportField(record, key, value) {
+    if (!importBlank(record[key]) || importBlank(value)) return false;
+    record[key] = value;
+    return true;
+  }
+
+  function importNameKey(value) {
+    const parts = splitImportFullName(value);
+    return [parts.firstName, parts.surname].join(" ").trim().toLowerCase();
+  }
+
+  // Group by the booking AND the mapped room, then rank actual distinct guests
+  // in that room. A source guest #3/#4 for room two becomes Guest 1/Guest 2.
+  function buildImportRoster(rows, parsed, roomForRow) {
+    const rooms = new Map(), namesAcrossRooms = new Map();
+    const slots = new Map(), conflicts = new Set(), counts = new Map();
+    for (const cols of rows) {
+      const nbid = extractNbidFromCell(cols[parsed.nbidIdx]);
+      const room = roomForRow(cols, nbid);
+      if (!nbid || !room) continue;
+      const key = JSON.stringify([String(nbid), room]);
+      const name = importNameKey(extractImportNameParts(cols, parsed).fullName);
+      const customer = importCell(cols, parsed.customerNoIdx);
+      const guestNumber = parseInt(importCell(cols, parsed.guestNumIdx).replace(/[^0-9]/g, ""), 10);
+      const number = guestNumber > 0 ? guestNumber : null;
+      const identity = name ? `name:${name}` : customer ? `client:${customer}` : number ? `number:${number}` : "";
+      if (!identity) continue;
+      if (!rooms.has(key)) rooms.set(key, new Map());
+      const people = rooms.get(key);
+      if (!people.has(identity)) people.set(identity, { number, rows: [], name, nbid, room });
+      const person = people.get(identity);
+      if (number && (!person.number || number < person.number)) person.number = number;
+      person.rows.push(cols);
+      if (name) {
+        const nameKey = JSON.stringify([String(nbid), name]);
+        if (!namesAcrossRooms.has(nameKey)) namesAcrossRooms.set(nameKey, new Set());
+        namesAcrossRooms.get(nameKey).add(room);
+      }
+    }
+    for (const [key, people] of rooms) {
+      const sorted = [...people.values()].sort((a,b) => (a.number ?? Infinity) - (b.number ?? Infinity));
+      let slot = 0;
+      for (const person of sorted) {
+        const repeatedAcrossRooms = person.name && namesAcrossRooms.get(JSON.stringify([String(person.nbid), person.name]))?.size > 1;
+        if (repeatedAcrossRooms || slot >= 4) {
+          for (const row of person.rows) conflicts.add(row);
+          continue;
+        }
+        slot++;
+        for (const row of person.rows) slots.set(row, slot);
+      }
+      counts.set(key, slot);
+    }
+    return { slots, conflicts, counts, key: (nbid, room) => JSON.stringify([String(nbid), room]) };
+  }
+
+  function fillMissingStay(booking, stay) {
+    let changed = false;
+    const savedCheckIn = strictImportDate(booking.checkIn);
+    const savedCheckOut = strictImportDate(booking.checkOut);
+    const savedLastNight = strictImportDate(booking.lastNight);
+    const checkout = savedCheckOut || (savedLastNight ? nextImportDay(savedLastNight) : stay?.checkOut);
+    const checkin = savedCheckIn || stay?.checkIn;
+    if (checkin && checkout && checkin < checkout) {
+      changed = fillImportField(booking, "checkIn", checkin) || changed;
+      changed = fillImportField(booking, "checkOut", checkout) || changed;
+      const lastNight = new Date(new Date(checkout + "T00:00:00Z").getTime() - 86400000).toISOString().slice(0, 10);
+      changed = fillImportField(booking, "lastNight", lastNight) || changed;
+      changed = fillImportField(booking, "nights", Math.round((new Date(checkout) - new Date(checkin)) / 86400000)) || changed;
+    }
+    return changed;
+  }
+
   async function applyLinkedGuestSheet(parsedGuests, existingBookings, progress = () => {}) {
-    const { dataRows, nbidIdx, roomIdx, guestNumIdx, guestTypeIdx, customerNoIdx,
-      countryIdx, dobIdx, emailIdx, phoneIdx, dietIdx, medIdx, interestsIdx, notesIdx, bedIdx,
-      insuranceIdx, insuranceProviderIdx, insurancePolicyIdx, arrivalDetailsIdx, departureDetailsIdx } = parsedGuests;
+    const { dataRows, nbidIdx, roomIdx, guestTypeIdx, customerNoIdx, countryIdx, dobIdx, emailIdx,
+      phoneIdx, dietIdx, medIdx, interestsIdx, notesIdx, bedIdx, insuranceIdx, insuranceProviderIdx,
+      insurancePolicyIdx, arrivalDetailsIdx, departureDetailsIdx } = parsedGuests;
     const actorEmail = window.KishindoApp.currentStaffEmail || "system";
     const now = new Date().toISOString();
-    let guestsLinkedCount = 0, unmatchedGuestRows = 0;
-    const normalizedName = value => {
-      const parts = splitImportFullName(value);
-      return [parts.firstName, parts.surname].join(" ").trim().toLowerCase();
+    let guestsLinkedCount = 0, unmatchedGuestRows = 0, preservedGuestRows = 0;
+    const bookingMap = new Map(existingBookings.map(b => [String(b.nbid), b]));
+    const resolveSuite = (cols, nbid) => {
+      const raw = importCell(cols, roomIdx);
+      const mapped = normalizeSuiteName(raw);
+      const suites = bookingMap.get(String(nbid))?.suites || [];
+      return mapped ? suites.find(s => s.name === mapped)?.name : (!raw && suites.length === 1 ? suites[0].name : null);
     };
+    const roster = buildImportRoster(dataRows, parsedGuests, resolveSuite);
     const hasDetail = value => Boolean(value && !/^(none|no|n\/?a|not applicable|[-—])$/i.test(value.trim()));
-    const addDistinct = (old, value) => {
-      if (!value) return old || "";
-      if (!old) return value;
-      return (`; ${old}; `).includes(`; ${value}; `) ? old : `${old}; ${value}`;
-    };
-
+    const addDistinct = (old, value) => !value ? old || "" : (!old ? value : ((`; ${old}; `).includes(`; ${value}; `) ? old : `${old}; ${value}`));
     const groups = new Map();
     for (const cols of dataRows) {
       if (/^(total|grand total|subtotal|count|average|report|printed)/i.test(String(cols[0] ?? "").trim())) continue;
       const nbid = extractNbidFromCell(cols[nbidIdx]);
       if (!nbid) continue;
-      const booking = existingBookings.find(b => String(b.nbid) === String(nbid));
+      const booking = bookingMap.get(String(nbid));
       if (!booking) { unmatchedGuestRows++; continue; }
       if (!groups.has(booking)) groups.set(booking, []);
       groups.get(booking).push(cols);
@@ -2840,129 +3038,163 @@ https://kishindowild.com/`;
 
     let processed = 0;
     const total = [...groups.values()].reduce((n, rows) => n + rows.length, 0);
-    // Process different bookings concurrently, but never overwrite two suites in the same booking concurrently.
     const mergeBooking = async ([booking, rows]) => {
       const responseCache = new Map();
+      const initialFields = new Map();
       const dirty = new Map();
+      const existingGuestRooms = new Map();
+      for (const suite of booking.suites || []) {
+        const existing = await DataStore.getImportResponse(booking.nbid, suite.name);
+        responseCache.set(suite.name, existing || { nbid: booking.nbid, suite: suite.name });
+        initialFields.set(suite.name, new Set(Object.keys(existing || {}).filter(key => !importBlank(existing[key]))));
+        for (let slot = 1; slot <= 4; slot++) {
+          const key = importNameKey(existing?.[`Guest${slot}FullName`]);
+          if (!key) continue;
+          if (!existingGuestRooms.has(key)) existingGuestRooms.set(key, new Set());
+          existingGuestRooms.get(key).add(suite.name);
+        }
+      }
+      let bookingChanged = false;
       let linkedForBooking = 0;
       for (const cols of rows) {
         const clean = idx => importCell(cols, idx);
-        const rawRoom = clean(roomIdx);
-        const mappedSuite = normalizeSuiteName(rawRoom);
-        const suites = booking.suites || [];
-        const suite = mappedSuite ? suites.find(item => item.name === mappedSuite) : (!rawRoom && suites.length === 1 ? suites[0] : null);
-        // An unknown or ambiguous room must not attach private details to a different suite.
-        if (!suite) { unmatchedGuestRows++; continue; }
-        const targetSuite = suite.name;
+        const targetSuite = resolveSuite(cols, booking.nbid);
+        const suite = (booking.suites || []).find(s => s.name === targetSuite);
+        if (!suite || roster.conflicts.has(cols)) { unmatchedGuestRows++; continue; }
         const name = extractImportNameParts(cols, parsedGuests);
         const customerNumber = clean(customerNoIdx);
-        const country = clean(countryIdx);
-        const dob = strictImportDate(cols[dobIdx]);
-        const email = clean(emailIdx);
-        const phone = clean(phoneIdx);
-        const dietary = clean(dietIdx);
-        const medical = clean(medIdx);
-        const interests = clean(interestsIdx);
-        const notes = notesIdx !== interestsIdx ? clean(notesIdx) : "";
-        const bedRaw = clean(bedIdx);
-        const bed = normalizeImportBed(bedRaw);
-        const insurance = addDistinct(clean(insuranceIdx), [clean(insuranceProviderIdx), clean(insurancePolicyIdx)].filter(Boolean).join(" · "));
-        const arrival = clean(arrivalDetailsIdx);
-        const departure = clean(departureDetailsIdx);
-        const importedGuestNumber = parseInt(clean(guestNumIdx).replace(/[^0-9]/g, ""), 10);
-        const requestedSlot = importedGuestNumber >= 1 && importedGuestNumber <= 4 ? importedGuestNumber : 0;
-        const guestType = clean(guestTypeIdx);
-        if (![name.fullName, customerNumber, country, dob, email, phone, dietary, medical, interests, notes, bedRaw, insurance, arrival, departure, guestType, requestedSlot].some(Boolean)) continue;
-
+        const previouslyAssignedRooms = existingGuestRooms.get(importNameKey(name.fullName));
+        if (previouslyAssignedRooms?.size && !previouslyAssignedRooms.has(targetSuite)) { unmatchedGuestRows++; continue; }
+        let desiredSlot = roster.slots.get(cols);
+        if (!name.fullName && !customerNumber) {
+          const explicitLocal = parseInt(clean(parsedGuests.guestNumIdx).replace(/[^0-9]/g, ""),10);
+          const roomCount = Number(suite.guestCount);
+          if (!(explicitLocal >= 1 && explicitLocal <= 4) || (roomCount > 0 && explicitLocal > roomCount)) {
+            unmatchedGuestRows++; continue;
+          }
+          // An anonymous partial guest sheet must not turn Guest #2 into Guest #1.
+          desiredSlot = explicitLocal;
+        }
+        if (!desiredSlot) { unmatchedGuestRows++; continue; }
         if (!responseCache.has(targetSuite)) {
-          responseCache.set(targetSuite, await DataStore.getResponse(booking.nbid, targetSuite) || { nbid: booking.nbid, suite: targetSuite });
+          const existing = await DataStore.getImportResponse(booking.nbid, targetSuite);
+          responseCache.set(targetSuite, existing || { nbid: booking.nbid, suite: targetSuite });
+          initialFields.set(targetSuite, new Set(Object.keys(existing || {}).filter(key => !importBlank(existing[key]))));
         }
         const response = responseCache.get(targetSuite);
-        response.CheckInDate = booking.checkIn;
-        response.CheckOutDate = booking.checkOut;
-        const namedSlot = name.fullName ? [1, 2, 3, 4].find(i => normalizedName(response[`Guest${i}FullName`]) === normalizedName(name.fullName)) : 0;
-        const clientSlot = customerNumber ? [1, 2, 3, 4].find(i => String(response[`Guest${i}CustomerNumber`] || "") === customerNumber && (!name.fullName || !response[`Guest${i}FullName`] || normalizedName(response[`Guest${i}FullName`]) === normalizedName(name.fullName))) : 0;
+        const initial = initialFields.get(targetSuite);
+        const namedSlot = name.fullName ? [1,2,3,4].find(i => importNameKey(response[`Guest${i}FullName`]) === importNameKey(name.fullName)) : 0;
+        const clientSlot = customerNumber ? [1,2,3,4].find(i => String(response[`Guest${i}CustomerNumber`] || "") === customerNumber && (!name.fullName || !response[`Guest${i}FullName`] || importNameKey(response[`Guest${i}FullName`]) === importNameKey(name.fullName))) : 0;
         if (namedSlot && clientSlot && namedSlot !== clientSlot) { unmatchedGuestRows++; continue; }
-        let slot = requestedSlot || clientSlot || namedSlot || 0;
-        if (requestedSlot && ((namedSlot && namedSlot !== requestedSlot) || (clientSlot && clientSlot !== requestedSlot))) { unmatchedGuestRows++; continue; }
-        const occupied = i => ["FullName", "CustomerNumber", "Type", "Nationality", "DOB", "DietaryRequirements", "MedicalConditions", "InsuranceDetails", "ArrivalDetails", "DepartureDetails"].some(key => Boolean(response[`Guest${i}${key}`]));
-        if (!slot) {
-          // Without a name or client number, a multi-person suite cannot be associated safely.
-          if (!name.fullName && !customerNumber && Number(suite.guestCount || 0) > 1) { unmatchedGuestRows++; continue; }
-          slot = [1, 2, 3, 4].find(i => !occupied(i)) || 0;
-        }
-        if (!slot) { unmatchedGuestRows++; continue; }
+        const slot = namedSlot || clientSlot || desiredSlot;
         const k = field => `Guest${slot}${field}`;
-        if (response[k("FullName")] && name.fullName && normalizedName(response[k("FullName")]) !== normalizedName(name.fullName)) { unmatchedGuestRows++; continue; }
-        if (response[k("CustomerNumber")] && customerNumber && String(response[k("CustomerNumber")]) !== customerNumber) { unmatchedGuestRows++; continue; }
-        if (name.fullName) {
-          const current = namePartsForResponse(response, slot);
-          response[k("Prefix")] = current.prefix || name.prefix;
-          response[k("FirstName")] = current.firstName || name.firstName;
-          response[k("Surname")] = current.surname || name.surname;
-          response[k("FullName")] = [response[k("Prefix")], response[k("FirstName")], response[k("Surname")]].filter(Boolean).join(" ");
-        }
-        if (customerNumber) response[k("CustomerNumber")] ||= customerNumber;
-        if (guestType) response[k("Type")] ||= guestType;
-        for (let i = 2; i <= slot; i++) response[`HasGuest${i}`] = "Yes";
-        if (country) response[k("Nationality")] ||= country;
-        if (dob) response[k("DOB")] ||= dob;
-        if (hasDetail(dietary)) {
-          response[k("DietaryRequirements")] = addDistinct(response[k("DietaryRequirements")], dietary);
-          response[k("HasDiet")] = "Yes";
-          response.HasDietaryPreferences = "Yes";
-        } else if (dietary && !response[k("HasDiet")]) response[k("HasDiet")] = "No";
-        if (hasDetail(medical)) {
-          response[k("MedicalConditions")] = addDistinct(response[k("MedicalConditions")], medical);
-          response[k("HasMed")] = "Yes";
-          response.HasMedicalConditions = "Yes";
-        } else if (medical && !response[k("HasMed")]) response[k("HasMed")] = "No";
-        if (email) response.PrimaryEmail ||= email;
-        if (phone) response.GuestContactNumbers = addDistinct(response.GuestContactNumbers, phone);
-        if (interests) response.ReasonsForStayOther = addDistinct(response.ReasonsForStayOther, interests);
-        if (notes) response.SpecialOccasions = addDistinct(response.SpecialOccasions, notes);
-        response.ArrivalDetails = travelInformation(response, "arrival");
-        response.DepartureDetails = travelInformation(response, "departure");
-        for (const [field, value] of [["InsuranceDetails", insurance], ["ArrivalDetails", arrival], ["DepartureDetails", departure]]) {
-          if (value) {
-            response[k(field)] = addDistinct(response[k(field)], value);
-            response[field] = addDistinct(response[field], value);
-          }
-        }
-        if (bedRaw) response.RoomConfigurationDetails = addDistinct(response.RoomConfigurationDetails, bedRaw);
-        const alreadyComplete = response.Status === "Complete";
-        // Preserve guest-confirmed preferences; otherwise apply a recognized configuration.
-        if (bed && !alreadyComplete) {
-          response.RoomConfiguration = bed;
-          suite.bedConfig = bed;
-        } else response.RoomConfiguration ||= suite.bedConfig || "King Bed";
-        if (customerNumber && slot === 1) response.CustomerNumber ||= customerNumber;
-        dirty.set(targetSuite, { response, alreadyComplete });
+        // An existing person's position is not shifted. A conflicting source row is skipped.
+        if (slot < 1 || slot > 4 || (response[k("FullName")] && name.fullName && importNameKey(response[k("FullName")]) !== importNameKey(name.fullName)) ||
+          (response[k("CustomerNumber")] && customerNumber && String(response[k("CustomerNumber")]) !== customerNumber) ||
+          [2,3,4].some(i => i <= slot && response[`HasGuest${i}`] === "No")) { unmatchedGuestRows++; continue; }
 
-        suite.guestCount = Math.max(Number(suite.guestCount || 0), slot);
-        suite.status = alreadyComplete ? "Complete" : "Partial";
-        const counts = suites.map(item => Number(item.guestCount));
-        if (counts.every(count => Number.isFinite(count) && count > 0)) booking.guestCount = counts.reduce((total, count) => total + count, 0);
+        let rowChanged = false;
+        let responseChanged = false;
+        const fill = (obj, field, value) => {
+          if (fillImportField(obj, field, value)) {
+            rowChanged = true;
+            if (obj === booking || obj === suite) bookingChanged = true;
+            else if (obj === response) responseChanged = true;
+          }
+        };
+        // Multiple guests in a brand-new room may contribute to a field that
+        // was empty at the start. Never append to text that already existed.
+        const fillShared = (field, value) => {
+          if (importBlank(value) || !hasDetail(value) || initial.has(field)) return;
+          const combined = addDistinct(response[field], value);
+          if (combined !== response[field]) { response[field] = combined; rowChanged = responseChanged = true; }
+        };
+        fill(response, "CheckInDate", booking.checkIn);
+        fill(response, "CheckOutDate", booking.checkOut);
+        const parts = namePartsForResponse(response, slot);
+        fill(response, k("Prefix"), parts.prefix || name.prefix);
+        fill(response, k("FirstName"), parts.firstName || name.firstName);
+        fill(response, k("Surname"), parts.surname || name.surname);
+        fill(response, k("FullName"), name.fullName);
+        fill(response, k("CustomerNumber"), customerNumber);
+        fill(response, k("Type"), clean(guestTypeIdx));
+        for (let i = 2; i <= slot; i++) fill(response, `HasGuest${i}`, "Yes");
+        fill(response, k("Nationality"), clean(countryIdx));
+        fill(response, k("DOB"), strictImportDate(cols[dobIdx]));
+        const importHealth = (value, detailField, flagField, totalFlag) => {
+          if (importBlank(value)) return;
+          const detail = k(detailField), flag = k(flagField);
+          if (response[flag] === "No" || response[totalFlag] === "No") return;
+          if (hasDetail(value)) {
+            // Explicit "None", "No" or other completed text is not blank.
+            if (!importBlank(response[detail]) && !hasDetail(String(response[detail]))) return;
+            fill(response, detail, value);
+            fill(response, flag, "Yes");
+            fill(response, totalFlag, "Yes");
+          } else if (importBlank(response[detail])) {
+            fill(response, flag, "No");
+          }
+        };
+        importHealth(clean(dietIdx), "DietaryRequirements", "HasDiet", "HasDietaryPreferences");
+        importHealth(clean(medIdx), "MedicalConditions", "HasMed", "HasMedicalConditions");
+        fill(response, "PrimaryEmail", clean(emailIdx));
+        fillShared("GuestContactNumbers", clean(phoneIdx));
+        fillShared("ReasonsForStayOther", clean(interestsIdx));
+        if (notesIdx !== interestsIdx) fillShared("SpecialOccasions", clean(notesIdx));
+        const insurance = addDistinct(clean(insuranceIdx), [clean(insuranceProviderIdx), clean(insurancePolicyIdx)].filter(Boolean).join(" · "));
+        if (!importBlank(response.FlightInDetails) && importBlank(response.ArrivalDetails)) {
+          fill(response, "ArrivalDetails", response.FlightInDetails);
+          initial.add("ArrivalDetails");
+        }
+        if (!importBlank(response.FlightOutDetails) && importBlank(response.DepartureDetails)) {
+          fill(response, "DepartureDetails", response.FlightOutDetails);
+          initial.add("DepartureDetails");
+        }
+        for (const [field, value] of [["InsuranceDetails", insurance], ["ArrivalDetails", clean(arrivalDetailsIdx)], ["DepartureDetails", clean(departureDetailsIdx)]]) {
+          fill(response, k(field), value);
+          fillShared(field, value);
+        }
+        const importedBed = normalizeImportBed(clean(bedIdx));
+        const existingBed = response.RoomConfiguration || suite.bedConfig;
+        fill(response, "RoomConfiguration", existingBed || importedBed);
+        fill(suite, "bedConfig", existingBed || importedBed);
+        if (!existingBed || !importedBed || normalizeImportBed(existingBed) === importedBed) fill(response, "RoomConfigurationDetails", clean(bedIdx));
         if (slot === 1) {
-          if (customerNumber) booking.customerNumber ||= customerNumber;
-          if (name.fullName && (!booking.contactName || ["Guest Name Pending", "Valued Guest", `${booking.agentName} Guest`].includes(booking.contactName) || booking.contactName === booking.agentName)) {
-            booking.contactName = name.fullName;
-            booking.contactPrefix = name.prefix;
-            booking.contactFirstName = name.firstName;
-            booking.contactSurname = name.surname;
+          fill(response, "CustomerNumber", customerNumber);
+          fill(booking, "customerNumber", customerNumber);
+          if (["Guest Name Pending", "Valued Guest", `${booking.agentName} Guest`].includes(booking.contactName) && name.fullName) {
+            booking.contactName = name.fullName; bookingChanged = rowChanged = true;
+          } else fill(booking, "contactName", name.fullName);
+          if (name.fullName && importNameKey(booking.contactName) === importNameKey(name.fullName)) {
+            fill(booking, "contactPrefix", name.prefix);
+            fill(booking, "contactFirstName", name.firstName);
+            fill(booking, "contactSurname", name.surname);
           }
         }
-        if (email) booking.contactEmail ||= email;
+        fill(booking, "contactEmail", clean(emailIdx));
+        fill(suite, "guestCount", roster.counts.get(roster.key(booking.nbid, targetSuite)) || slot);
+        const counts = (booking.suites || []).map(s => Number(s.guestCount));
+        if (counts.length && counts.every(count => Number.isFinite(count) && count > 0)) fill(booking, "guestCount", counts.reduce((a,b)=>a+b,0));
+        if (!rowChanged) { preservedGuestRows++; continue; }
+        const alreadyComplete = response.Status === "Complete" || suite.status === "Complete";
+        if (responseChanged) {
+          if (!alreadyComplete && (importBlank(suite.status) || suite.status === "Pending")) { suite.status = "Partial"; bookingChanged = true; }
+          dirty.set(targetSuite, { response, alreadyComplete });
+        }
+        linkedForBooking++;
+      }
+      // Persist the suite assignment/status first, under the original booking version.
+      // Responses are also guarded by their own versions.
+      if (bookingChanged) {
         booking.updatedAt = now;
         booking.updatedBy = actorEmail;
         booking.auditLog = Array.isArray(booking.auditLog) ? booking.auditLog : [];
-        booking.auditLog.push({ action: `Linked Guest #${slot} (${targetSuite})`, by: actorEmail, at: now });
-        linkedForBooking++;
+        booking.auditLog.push({ action: "Filled missing reservation fields from NightsBridge", by: actorEmail, at: now });
+        await DataStore.saveImportBooking(booking);
       }
       for (const [targetSuite, { response, alreadyComplete }] of dirty) {
-        await DataStore.saveResponse(booking.nbid, targetSuite, response, alreadyComplete);
+        await DataStore.saveImportResponse(booking.nbid, targetSuite, response, alreadyComplete);
       }
-      if (linkedForBooking) await DataStore.saveBooking(booking);
       guestsLinkedCount += linkedForBooking;
       processed += rows.length;
       progress(processed, total);
@@ -2974,7 +3206,7 @@ https://kishindowild.com/`;
       const failed = results.find(result => result.status === "rejected");
       if (failed) throw failed.reason;
     }
-    return { guestsLinkedCount, unmatchedGuestRows };
+    return { guestsLinkedCount, unmatchedGuestRows, preservedGuestRows };
   }
 
   function setImportStatus(message, kind = "progress") {
@@ -2986,6 +3218,7 @@ https://kishindowild.com/`;
   }
 
   async function processNightsBridgeImport() {
+    if (State.clearInProgress) { setImportStatus("Wait for the clear-bookings operation to finish.", "warning"); return; }
     if (State.importInProgress) return;
     State.importInProgress = true;
     const modal = document.getElementById("nightsBridgeModal");
@@ -3005,7 +3238,7 @@ https://kishindowild.com/`;
       const code = err?.code ? ` (code ${err.code})` : "";
       setImportStatus(`Import stopped — ${stage}.
 ${detail}${code}
-Some earlier records may already have been saved. Correct the issue, then retry the same spreadsheet; matching bookings are merged rather than duplicated.`, "error");
+Some earlier records may already have been saved. Correct the issue, then retry the same spreadsheet; matching bookings are filled only where fields are blank.`, "error");
     } finally {
       State.importInProgress = false;
       for (const [el, wasDisabled] of previousDisabled) el.disabled = wasDisabled;
@@ -3039,13 +3272,13 @@ Some earlier records may already have been saved. Correct the issue, then retry 
     }
 
     if (parsedMaster) {
-      if (parsedMaster.nbidIdx < 0 || parsedMaster.roomIdx < 0 || parsedMaster.checkinIdx < 0 || (parsedMaster.lastNightIdx < 0 && parsedMaster.checkoutIdx < 0)) {
-        throw new Error("Map NBID, Room / Suite, Check-In Date and Last Night (or Check-Out Date) before importing.");
+      if (parsedMaster.nbidIdx < 0 || parsedMaster.roomIdx < 0) {
+        throw new Error("Map NBID and Room / Suite before importing. New bookings also require valid stay dates.");
       }
     }
     if (parsedGuest && parsedGuest.nbidIdx < 0) throw new Error("Map the Booking NBID in the linked guest spreadsheet.");
     report("Reading existing reservations…");
-    const existingBookings = await DataStore.getBookings();
+    const existingBookings = await DataStore.getImportBookings();
     const changedBookings = new Map();
     let importedBookingsCount = 0;
     let importedRoomsCount = 0;
@@ -3055,8 +3288,8 @@ Some earlier records may already have been saved. Correct the issue, then retry 
     let invalidRoomRows = 0;
     const seenInBatch = new Set();
     const eligibleMasterRows = [];
-    const seenStayUpdates = new Set();
-    let updatedStayCount = 0;
+    const newBookingIds = new Set();
+    let filledBookingCount = 0;
 
     if (parsedMaster) {
       const {
@@ -3065,6 +3298,14 @@ Some earlier records may already have been saved. Correct the issue, then retry 
         statusIdx, agentIdx, agentEmailIdx, agentRefIdx, bedIdx
       } = parsedMaster;
 
+      const roster = buildImportRoster(dataRows, parsedMaster, cols => normalizeSuiteName(importCell(cols, roomIdx)));
+      const suitesByBooking = new Map();
+      for (const cols of dataRows) {
+        const id = extractNbidFromCell(cols[nbidIdx]), room = normalizeSuiteName(importCell(cols, roomIdx));
+        if (!id || !room) continue;
+        if (!suitesByBooking.has(id)) suitesByBooking.set(id, new Set());
+        suitesByBooking.get(id).add(room);
+      }
       for (const cols of dataRows) {
         const rawFirst = String(cols[0] ?? "").trim();
         if (/^(total|grand total|subtotal|count|average|report|printed)/i.test(rawFirst)) {
@@ -3083,8 +3324,9 @@ Some earlier records may already have been saved. Correct the issue, then retry 
         if (!suiteName) { invalidRoomRows++; continue; }
         const importedBed = normalizeImportBed(importCell(cols, bedIdx));
         const stay = resolveImportStay(cols, parsedMaster);
-        if (!stay) { invalidStayRows++; continue; }
-        const { checkIn, checkOut, lastNight, nights } = stay;
+        const existingBooking = existingBookings.find(b => String(b.nbid) === String(nbid));
+        if (!stay && !existingBooking) { invalidStayRows++; continue; }
+        const { checkIn, checkOut, lastNight, nights } = stay || {};
         eligibleMasterRows.push(cols);
 
         const batchKey = `${nbid}_${suiteName.toLowerCase()}`;
@@ -3115,68 +3357,65 @@ Some earlier records may already have been saved. Correct the issue, then retry 
             pax = parseInt(cols[genericPaxIdx], 10) || 0;
           }
         }
-        if (pax <= 0) pax = 2;
+        const roomGuestCount = roster.counts.get(roster.key(nbid, suiteName)) || 0;
+        const multiSuite = (suitesByBooking.get(nbid)?.size || 0) > 1 || (existingBooking?.suites?.length || 0) > 1;
+        // The spreadsheet may repeat the NBID-wide pax count on every room row.
+        // In a multi-room booking, count actual distinct people in this room.
+        pax = multiSuite ? (roomGuestCount || 1) : Math.max(roomGuestCount, Math.min(4, pax || 1));
 
         const rawStatus = statusIdx !== -1 ? String(cols[statusIdx] ?? "").toLowerCase() : "";
         const agentEmailRaw = agentEmailIdx !== -1 ? String(cols[agentEmailIdx] ?? "").trim() : "";
         const agentRef = agentRefIdx !== -1 ? String(cols[agentRefIdx] ?? "").trim() : "";
 
-        const existingBooking = existingBookings.find(b => String(b.nbid) === String(nbid));
-        if (existingBooking) {
-          if (!Array.isArray(existingBooking.suites)) {
-            existingBooking.suites = [];
-          }
-          const suiteAlreadyExists = existingBooking.suites.some(
-            s => s && s.name && s.name.toLowerCase() === suiteName.toLowerCase()
-          );
-          if (suiteAlreadyExists) {
-            if (!seenStayUpdates.has(nbid) && (existingBooking.checkIn !== checkIn || existingBooking.checkOut !== checkOut || existingBooking.lastNight !== lastNight)) {
-              Object.assign(existingBooking, stay);
-              existingBooking.updatedAt = new Date().toISOString();
-              existingBooking.updatedBy = window.KishindoApp.currentStaffEmail || "system";
-              existingBooking.auditLog = Array.isArray(existingBooking.auditLog) ? existingBooking.auditLog : [];
-              existingBooking.auditLog.push({ action: "Updated stay dates from NightsBridge", by: existingBooking.updatedBy, at: existingBooking.updatedAt });
-              changedBookings.set(String(existingBooking.nbid), existingBooking);
-              updatedStayCount++;
-            }
-            seenStayUpdates.add(nbid);
-            skippedCount++;
-            continue;
-          }
-
-          const actorEmail = window.KishindoApp.currentStaffEmail || "system";
-          const now = new Date().toISOString();
-          const pin = generatePin(nbid);
-          existingBooking.suites.push({
-            name: suiteName,
-            pin,
-            guestCount: pax,
-            bedConfig: importedBed || "King Bed",
-            status: "Pending"
-          });
-          if (customerNumber && !existingBooking.customerNumber) {
-            existingBooking.customerNumber = customerNumber;
-          }
-          existingBooking.guestCount = (existingBooking.guestCount || 0) + pax;
-          existingBooking.updatedAt = now;
-          existingBooking.updatedBy = actorEmail;
-          existingBooking.auditLog = Array.isArray(existingBooking.auditLog) ? existingBooking.auditLog : [];
-          existingBooking.auditLog.push({ action: `Imported Additional Suite (${suiteName})`, by: actorEmail, at: now });
-          changedBookings.set(String(existingBooking.nbid), existingBooking);
-          importedRoomsCount++;
-          continue;
-        }
-
-        // Preserve the previous default for a booking summary with no
-        // recognizable status; never interpret unpaid/deposit paid as fully paid.
         const recognizedStage = normalizeBookingStage(rawStatus);
         const stage = recognizedStage === "Provisional" && !/provisional|quote|inquiry|enquiry|awaiting deposit|deposit due|pre.deposit/i.test(rawStatus)
           ? "Confirmed" : recognizedStage;
-
         const bookingType = agentRaw && !/direct|website/i.test(agentRaw) ? "Agent" : "Direct";
+
+        if (existingBooking) {
+          if (!Array.isArray(existingBooking.suites)) existingBooking.suites = [];
+          let changed = fillMissingStay(existingBooking, stay);
+          const fill = (obj, field, value) => { changed = fillImportField(obj, field, value) || changed; };
+          fill(existingBooking, "customerNumber", customerNumber);
+          fill(existingBooking, "contactEmail", contactEmail);
+          if (rawStatus) fill(existingBooking, "stage", stage);
+          if (agentRaw) fill(existingBooking, "bookingType", bookingType);
+          if (existingBooking.bookingType === "Agent") {
+            fill(existingBooking, "agentName", agentRaw);
+            fill(existingBooking, "agentEmail", agentEmailRaw);
+          }
+          let suite = existingBooking.suites.find(s => s?.name?.toLowerCase() === suiteName.toLowerCase());
+          if (!suite) {
+            suite = { name: suiteName, pin: generatePin(nbid), guestCount: pax, bedConfig: importedBed || "", status: "Pending" };
+            existingBooking.suites.push(suite);
+            importedRoomsCount++;
+            changed = true;
+          } else {
+            fill(suite, "guestCount", pax);
+            fill(suite, "bedConfig", importedBed);
+            skippedCount++;
+          }
+          const counts = existingBooking.suites.map(s => Number(s.guestCount));
+          if (counts.length && counts.every(n => n > 0 && Number.isFinite(n))) {
+            const sum = counts.reduce((total,n)=>total+n,0);
+            if (newBookingIds.has(nbid)) {
+              if (existingBooking.guestCount !== sum) { existingBooking.guestCount = sum; changed = true; }
+            } else fill(existingBooking, "guestCount", sum);
+          }
+          if (changed) {
+            existingBooking.updatedAt = new Date().toISOString();
+            existingBooking.updatedBy = window.KishindoApp.currentStaffEmail || "system";
+            existingBooking.auditLog = Array.isArray(existingBooking.auditLog) ? existingBooking.auditLog : [];
+            existingBooking.auditLog.push({ action: "Filled missing reservation fields from NightsBridge", by: existingBooking.updatedBy, at: existingBooking.updatedAt });
+            changedBookings.set(String(existingBooking.nbid), existingBooking);
+            if (!newBookingIds.has(nbid)) filledBookingCount++;
+          }
+          continue;
+        }
+
         const pin = generatePin(nbid);
         const suites = [
-          { name: suiteName, pin, guestCount: pax, bedConfig: importedBed || "King Bed", status: "Pending" }
+          { name: suiteName, pin, guestCount: pax, bedConfig: importedBed || "", status: "Pending" }
         ];
 
         const notesParts = [`Imported from NightsBridge (${agentRaw || "Direct"})`];
@@ -3215,7 +3454,7 @@ Some earlier records may already have been saved. Correct the issue, then retry 
         };
 
         existingBookings.push(record);
-        seenStayUpdates.add(nbid);
+        newBookingIds.add(nbid);
         changedBookings.set(String(record.nbid), record);
         importedBookingsCount++;
       }
@@ -3226,21 +3465,24 @@ Some earlier records may already have been saved. Correct the issue, then retry 
     }
     if (changedBookings.size) {
       report(`Saving 0 of ${changedBookings.size} reservations…`);
-      await DataStore.saveBookings([...changedBookings.values()], (done, total) => report(`Saving ${done} of ${total} reservations…`));
+      await DataStore.saveImportBookings([...changedBookings.values()], (done, total) => report(`Saving ${done} of ${total} reservations…`));
     }
     let guestsLinkedCount = 0;
     let unmatchedGuestRows = 0;
+    let preservedGuestRows = 0;
     if (parsedMaster) {
       report("Linking guest details from booking summary…");
       const result = await applyLinkedGuestSheet({ ...parsedMaster, dataRows: eligibleMasterRows }, existingBookings, (done, total) => report(`Linking booking summary guest rows: ${done} of ${total}…`));
       guestsLinkedCount += result.guestsLinkedCount;
       unmatchedGuestRows += result.unmatchedGuestRows;
+      preservedGuestRows += result.preservedGuestRows;
     }
     if (parsedGuest) {
       report("Linking optional guest spreadsheet…");
       const guestRes = await applyLinkedGuestSheet(parsedGuest, existingBookings, (done, total) => report(`Linking guest spreadsheet rows: ${done} of ${total}…`));
       guestsLinkedCount += guestRes.guestsLinkedCount;
       unmatchedGuestRows += guestRes.unmatchedGuestRows;
+      preservedGuestRows += guestRes.preservedGuestRows;
     }
 
     report("Refreshing reservations dashboard…");
@@ -3250,18 +3492,19 @@ Some earlier records may already have been saved. Correct the issue, then retry 
     if (parsedMaster) {
       summaryLines.push(`• ${importedBookingsCount} new reservation(s) imported`);
       summaryLines.push(`• ${importedRoomsCount} additional suite(s) allocated to existing reservations`);
-      summaryLines.push(`• ${skippedCount} duplicate (NBID + room) reservation allocations skipped; guest fields may still merge`);
-      if (updatedStayCount) summaryLines.push(`• ${updatedStayCount} existing reservation stay date(s) updated`);
+      summaryLines.push(`• ${skippedCount} duplicate (NBID + room) existing suite allocations retained; only blank fields filled`);
+      if (filledBookingCount) summaryLines.push(`• ${filledBookingCount} existing reservation row(s) had missing fields filled`);
       if (ignoredSummaryRows) summaryLines.push(`• ${ignoredSummaryRows} summary/blank row(s) ignored`);
       if (invalidStayRows) summaryLines.push(`• ${invalidStayRows} reservation row(s) skipped: missing or invalid stay dates`);
       if (invalidRoomRows) summaryLines.push(`• ${invalidRoomRows} row(s) skipped: unrecognized or missing suite`);
     }
-    summaryLines.push(`• ${guestsLinkedCount} guest row(s) merged (names, nationality, bed, dietary, medical, insurance and travel details)`);
-    if (unmatchedGuestRows) summaryLines.push(`• ${unmatchedGuestRows} guest row(s) skipped: no unambiguous booking, suite, or guest match`);
-    const noChanges = !importedBookingsCount && !importedRoomsCount && !updatedStayCount && !guestsLinkedCount;
-    if (noChanges) summaryLines[0] = "No new or updated reservations or guest details.";
+    summaryLines.push(`• ${guestsLinkedCount} guest row(s) had missing fields filled`);
+    if (preservedGuestRows) summaryLines.push(`• ${preservedGuestRows} guest row(s) already complete — existing information preserved`);
+    if (unmatchedGuestRows) summaryLines.push(`• ${unmatchedGuestRows} guest row(s) skipped: conflicting or missing booking, suite, or guest identity`);
+    const noChanges = !importedBookingsCount && !importedRoomsCount && !filledBookingCount && !guestsLinkedCount;
+    if (noChanges) summaryLines[0] = "No missing information was found. Existing records preserved.";
     if (invalidStayRows || invalidRoomRows || unmatchedGuestRows) summaryLines.push("Review the column mappings and skipped rows, then retry if needed.");
-    setImportStatus(summaryLines.join("\n"), noChanges || invalidStayRows || invalidRoomRows || unmatchedGuestRows ? "warning" : "success");
+    setImportStatus(summaryLines.join("\n"), invalidStayRows || invalidRoomRows || unmatchedGuestRows ? "warning" : "success");
   }
 
   window.KishindoApp = {
@@ -3292,21 +3535,45 @@ Some earlier records may already have been saved. Correct the issue, then retry 
     updateGuestColMapping,
     processNightsBridgeImport,
     async clearDatabaseAction() {
-      const role = typeof DataStore.getUserRole === 'function' ? await DataStore.getUserRole() : window.KishindoApp.currentStaffRole;
-      if (role !== 'admin') {
-        alert('Clearing all bookings is restricted to Administrators only.');
+      if (State.clearInProgress || State.importInProgress) {
+        alert("Please wait for the current booking operation to finish.");
         return;
       }
-      const count = (State.staffBookings || []).length;
-      if (!confirm(`⚠️ CLEAR ALL BOOKINGS FROM DATABASE?\n\nThis will permanently remove all ${count} booking(s) and guest pre-arrival responses so you can import fresh NightsBridge data.\n\nTeam user accounts will be preserved.`)) {
-        return;
+      State.clearInProgress = true;
+      const button = document.getElementById("clearAllBookingsBtn");
+      const status = document.getElementById("clearBookingsStatus");
+      const report = (message, error = false) => {
+        if (status) { status.hidden = false; status.textContent = message; status.style.color = error ? "var(--error-rust)" : "var(--charcoal-dark)"; }
+      };
+      if (button) button.disabled = true;
+      try {
+        const role = await DataStore.getUserRole();
+        if (role !== "admin") throw new Error("Clearing all bookings is restricted to Administrators only.");
+        const count = await DataStore.countBookingsForClear();
+        const warnings = [
+          `CLEAR ALL BOOKINGS FROM DATABASE?\n\nThis permanently removes all ${count} bookings and associated guest responses. Staff accounts will be preserved.`,
+          "Are you REALLY sure? This cannot be undone.",
+          "Last confirmation: Permanently clear all bookings now?"
+        ];
+        for (const warning of warnings) {
+          if (confirm(warning) !== true) { report("Clear cancelled. Nothing was deleted."); return; }
+        }
+        report("Clearing bookings and verifying the database…");
+        await DataStore.clearAllBookings();
+        await loadStaffDashboard();
+        if (State.staffBookings.length !== 0) throw new Error("Reservations remain in the database. The clear operation could not be verified.");
+        closeBookingDetail();
+        report("All bookings and associated guest responses were cleared. Staff accounts were preserved.");
+        alert("All bookings and guest pre-arrival responses have been cleared.");
+      } catch (error) {
+        const message = error?.message || String(error);
+        report(`Clear failed or could not be verified: ${message}`, true);
+        alert(`Clear failed or could not be verified: ${message}`);
+        try { await loadStaffDashboard(); } catch (_) {}
+      } finally {
+        if (button) button.disabled = false;
+        State.clearInProgress = false;
       }
-      if (!confirm('Are you REALLY sure? This cannot be undone!')) return;
-      if (!confirm('Last confirmation: Clear database now?')) return;
-      await DataStore.clearAllBookings();
-      closeBookingDetail();
-      await loadStaffDashboard();
-      alert('All bookings and guest pre-arrival responses have been cleared. You are ready to import your live NightsBridge .xlsx file.');
     },
     printDocument,
     copyOpsSummary() {
@@ -3788,6 +4055,7 @@ Some earlier records may already have been saved. Correct the issue, then retry 
     async logout() {
       State.activeSession = null;
       State.formData = {};
+      resetGuestFormFields();
       DataStore.guestSession = false;
       DataStore.guestToken = null;
       sessionStorage.removeItem('kishindo_guest_token');

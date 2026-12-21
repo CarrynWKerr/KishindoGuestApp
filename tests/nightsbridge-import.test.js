@@ -3,24 +3,24 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-function harness() {
+function harness(options = {}) {
   const storage = new Map();
   const notices = [];
   const doc = { addEventListener() {}, getElementById: () => null };
   const window = { location: { hostname: 'localhost', origin: 'https://test.example', pathname: '/admin' } };
   const source = readFileSync(new URL('../app.js', import.meta.url), 'utf8').replace(/\}\)\(\);\s*$/, `
-    window.__test = { detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview, buildOperationsSummary, renderRoomingDetailCards };
-    loadStaffDashboard = async () => {};
+    window.__test = { detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview, buildOperationsSummary, renderRoomingDetailCards, buildImportRoster, resetGuestFormFields, fillImportField, fillMissingStay };
+    loadStaffDashboard = async () => { State.staffBookings = await DataStore.getBookings(); };
     closeNightsBridgeModal = () => {};
   })();`);
-  vm.runInNewContext(source, {window, document: doc, console, URL, alert: m => notices.push(m), localStorage: {getItem: k=>storage.get(k), setItem: (k,v)=>storage.set(k,v)}});
+  vm.runInNewContext(source, {window, document: doc, console, URL, confirm: options.confirm || (()=>false), alert: m => notices.push(m), localStorage: {getItem: k=>storage.get(k), setItem: (k,v)=>storage.set(k,v)}});
   const h = window.__test;
   const bookings = [], responses = new Map();
   h.DataStore.getBookings = async () => bookings;
   h.DataStore.saveBooking = async b => { const i = bookings.findIndex(x=>x.nbid === b.nbid); if(i === -1) bookings.push(b); else bookings[i] = b; };
   h.DataStore.getResponse = async (nbid,suite) => responses.get(nbid+'_'+suite) || null;
   h.DataStore.saveResponse = async (nbid,suite,response,isComplete) => { responses.set(nbid+'_'+suite, {...response, Status: isComplete ? 'Complete' : 'Partial'}); };
-  h.bookings = bookings; h.responses = responses; h.notices = notices; h.doc = doc; h.storage = storage;
+  h.bookings = bookings; h.responses = responses; h.notices = notices; h.doc = doc; h.storage = storage; h.app = window.KishindoApp;
   return h;
 }
 
@@ -111,16 +111,25 @@ test('227-row import reports progress, batches reservation writes and merges arr
   const batchSizes = [];
   let activeWrites = 0, highestConcurrency = 0;
   h.DataStore.db = { from: table => ({
-    async upsert(rows) {
-      const batch = Array.isArray(rows) ? rows : [rows];
-      batchSizes.push(batch.length);
-      for (const row of batch) records.set(row.nbid, structuredClone(row.booking_data));
-      return {error:null};
+    insert(rows) {
+      return { select: async () => {
+        batchSizes.push(rows.length);
+        for (const row of rows) {
+          assert.ok(!records.has(row.nbid),'existing record must never be inserted/upserted');
+          records.set(row.nbid, structuredClone(row.booking_data));
+        }
+        return {data:rows.map(row=>({nbid:row.nbid,updated_at:'version-1'})),error:null};
+      } };
     }
   }) };
   h.DataStore.getBookings = async () => Array.from(records.values(), value=>structuredClone(value));
-  h.DataStore.saveBooking = async booking => {records.set(booking.nbid,structuredClone(booking));};
-  h.DataStore.saveResponse = async (nbid,suite,response,isComplete) => {
+  h.DataStore.getImportBookings = async () => {
+    h.DataStore.importBookingVersions = new Map([...records.keys()].map(id=>[id,'version-1']));
+    return h.DataStore.getBookings();
+  };
+  h.DataStore.getImportResponse = h.DataStore.getResponse;
+  h.DataStore.saveImportBooking = async booking => {records.set(booking.nbid,structuredClone(booking));};
+  h.DataStore.saveImportResponse = async (nbid,suite,response,isComplete) => {
     assert.ok(records.has(nbid),'booking must be saved before guest details');
     activeWrites++; highestConcurrency = Math.max(highestConcurrency,activeWrites);
     await Promise.resolve();
@@ -153,7 +162,8 @@ test('227-row import reports progress, batches reservation writes and merges arr
 test('database failure shows the actual error, restores controls and never displays success', async () => {
   const h=harness(), ui=installImportUI(h);
   h.State.pendingParsedColumns=h.detectNightsBridgeColumns([headers,sample]);
-  h.DataStore.db={from:()=>({upsert:async()=>({error:{message:'permission denied for table bookings',code:'42501'}})})};
+  h.DataStore.getImportBookings=async()=>{h.DataStore.importBookingVersions=new Map();return [];};
+  h.DataStore.db={from:()=>({insert:()=>({select:async()=>({error:{message:'permission denied for table bookings',code:'42501'}})})})};
   await h.processNightsBridgeImport();
   assert.equal(ui.status.dataset.kind,'error');
   assert.match(ui.status.textContent,/Saving 0 of 1 reservations/);
@@ -310,22 +320,22 @@ test('Special Instructions auto-map to Other specific interests in both spreadsh
   }
 });
 
-test('imported instructions prefill the exact guest form field, merge with existing interests, and do not overwrite special occasions', async () => {
+test('imported instructions preserve existing interests and celebrations', async () => {
   const h=harness(), ui=installImportUI(h);
   h.State.pendingParsedColumns=h.detectNightsBridgeColumns([[...headers,'Special Instructions'],[...sample,'Bird photography; sunrise']]);
   h.responses.set('87654321_Tibo',{nbid:'87654321',suite:'Tibo',Guest1FullName:'Dr Alex Morgan van Dijk',ReasonsForStayOther:'Landscape photography',SpecialOccasions:'Anniversary'});
   await h.processNightsBridgeImport();
   let response=h.responses.get('87654321_Tibo');
   assert.equal(ui.status.dataset.kind,'success');
-  assert.equal(response.ReasonsForStayOther,'Landscape photography; Bird photography; sunrise');
+  assert.equal(response.ReasonsForStayOther,'Landscape photography');
   assert.equal(response.SpecialOccasions,'Anniversary');
   await h.processNightsBridgeImport();
   response=h.responses.get('87654321_Tibo');
-  assert.equal(response.ReasonsForStayOther,'Landscape photography; Bird photography; sunrise');
-  assert.match(h.buildOperationsSummary(h.bookings[0],[response]),/Special instructions: Landscape photography; Bird photography; sunrise; Anniversary/);
+  assert.equal(response.ReasonsForStayOther,'Landscape photography');
+  assert.match(h.buildOperationsSummary(h.bookings[0],[response]),/Special instructions: Landscape photography; Anniversary/);
   const el={innerHTML:''}; h.doc.getElementById=()=>el;
   h.renderRoomingDetailCards(h.bookings[0],[response]);
-  assert.match(el.innerHTML,/Other specific interests:<\/strong> Landscape photography; Bird photography; sunrise/);
+  assert.match(el.innerHTML,/Other specific interests:<\/strong> Landscape photography/);
   const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   assert.match(html,/<textarea name="ReasonsForStayOther"/);
 });
@@ -337,4 +347,189 @@ test('older saved Special Instructions mapping is redirected away from Special O
   const parsed=h.detectGuestSheetColumns(sheet);
   assert.equal(parsed.interestsIdx,headers.length);
   assert.equal(parsed.notesIdx,headers.length+1);
+});
+
+test('a four-guest NBID across two suites imports two local guests in each suite, even with global guest numbers and repeated booking pax', async () => {
+  const h=harness(), ui=installImportUI(h);
+  const rows=Array.from({length:4},(_,i)=>{
+    const row=[...sample]; row[1]=i<2?'1 – Tibo':'2 – Ussuri';
+    row[2]=String(i+1); row[4]=['Anna','Ben','Cara','Dan'][i]; row[5]='Example'; row[6]=String(101+i); row[17]=4;
+    return row;
+  });
+  h.State.pendingParsedColumns=h.detectNightsBridgeColumns([headers,...rows]);
+  await h.processNightsBridgeImport();
+  assert.equal(ui.status.dataset.kind,'success');
+  assert.equal(h.bookings.length,1);
+  assert.equal(h.bookings[0].guestCount,4);
+  assert.deepEqual(Array.from(h.bookings[0].suites,s=>s.guestCount),[2,2]);
+  const first=h.responses.get('87654321_Tibo'), second=h.responses.get('87654321_Ussuri');
+  assert.equal(first.Guest1FirstName,'Anna'); assert.equal(first.Guest2FirstName,'Ben');
+  assert.equal(second.Guest1FirstName,'Cara'); assert.equal(second.Guest2FirstName,'Dan');
+  for (const response of [first,second]) {
+    assert.equal(response.Guest3FullName,undefined);
+    assert.equal(response.Guest4FullName,undefined);
+    assert.equal(response.HasGuest3,undefined);
+  }
+  assert.doesNotMatch(JSON.stringify(second),/Anna|Ben/);
+});
+
+test('three and four actual guests in a suite are numbered locally without including the other suite', async () => {
+  const h=harness();
+  const rows=Array.from({length:6},(_,i)=>{
+    const row=[...sample]; row[1]=i<2?'Tibo':'Ussuri'; row[2]=String(i+1);
+    row[4]=['First','Second','Third','Fourth','Fifth','Sixth'][i]; row[5]='Example'; row[6]=String(101+i); row[17]=6; return row;
+  });
+  h.State.pendingParsedColumns=h.detectNightsBridgeColumns([headers,...rows]);
+  await h.processNightsBridgeImport();
+  const second=h.responses.get('87654321_Ussuri');
+  assert.deepEqual(Array.from(h.bookings[0].suites,s=>s.guestCount),[2,4]);
+  assert.equal(second.Guest1FirstName,'Third');
+  assert.equal(second.Guest3FirstName,'Fifth');
+  assert.equal(second.Guest4FirstName,'Sixth');
+  assert.equal(h.bookings[0].guestCount,6);
+});
+
+test('an ambiguous duplicate named guest listed in two suites is not copied to either room', async () => {
+  const h=harness(), ui=installImportUI(h);
+  const duplicate=[...sample]; duplicate[1]='Ussuri'; duplicate[2]='3';
+  const other=[...sample]; other[1]='Ussuri'; other[2]='4'; other[4]='Other'; other[5]='Example'; other[6]='991';
+  h.State.pendingParsedColumns=h.detectNightsBridgeColumns([headers,sample,duplicate,other]);
+  await h.processNightsBridgeImport();
+  assert.equal(ui.status.dataset.kind,'warning');
+  assert.match(ui.status.textContent,/2 guest row\(s\) skipped/);
+  assert.equal(h.responses.get('87654321_Tibo'),undefined);
+  assert.equal(h.responses.get('87654321_Ussuri').Guest1FirstName,'Other');
+});
+
+test('reimport only fills empty fields and preserves dates, room configuration, completed status, explicit No answers, phone, travel and interests', async () => {
+  const h=harness(),ui=installImportUI(h);
+  const existing={
+    nbid:'87654321',stage:'Fully Paid',contactName:'Dr Alex Morgan van Dijk',contactEmail:'existing@example.test',
+    checkIn:'2028-01-05',checkOut:'2028-01-08',lastNight:'2028-01-07',nights:3,guestCount:2,
+    suites:[{name:'Tibo',pin:'8765-900',guestCount:2,bedConfig:'King Bed',status:'Complete'}]
+  };
+  h.bookings.push(existing);
+  const answers={nbid:'87654321',suite:'Tibo',Status:'Complete',CheckInDate:'2028-01-05',CheckOutDate:'2028-01-08',
+    Guest1FullName:'Dr Alex Morgan van Dijk',Guest1Prefix:'Dr',Guest1FirstName:'Alex Morgan',Guest1Surname:'van Dijk',
+    Guest1Nationality:'',Guest1HasDiet:'No',HasDietaryPreferences:'No',Guest1HasMed:'No',
+    Guest1MedicalConditions:'None',HasMedicalConditions:'No',RoomConfiguration:'King Bed',
+    ReasonsForStayOther:'Existing interests',ArrivalDetails:'Existing arrival',DepartureDetails:'Existing departure',
+    InsuranceDetails:'Existing insurance',GuestContactNumbers:'Existing phone',SpecialOccasions:'Existing celebration',
+    PrimaryEmail:'existing@example.test',HasGuest2:'Yes',Guest2FullName:'Another Guest'};
+  h.responses.set('87654321_Tibo',{...answers});
+  const row=[...sample,'Different interests','New phone','New occasion','different@example.test','Outstanding Balance'];
+  h.State.pendingParsedColumns=h.detectNightsBridgeColumns([[...headers,'Special Instructions','Phone','Special Occasions','Email','Booking Status'],row]);
+  await h.processNightsBridgeImport();
+  assert.equal(ui.status.dataset.kind,'success');
+  for (const [key,val] of Object.entries(answers)) if(key!=='Guest1Nationality') assert.equal(h.responses.get('87654321_Tibo')[key],val,key);
+  assert.equal(h.responses.get('87654321_Tibo').Guest1Nationality,'Dutch');
+  assert.equal(h.responses.get('87654321_Tibo').Guest1DietaryRequirements,undefined);
+  assert.equal(h.responses.get('87654321_Tibo').Guest1InsuranceDetails,'Test insurance');
+  for(const [key,value] of Object.entries({stage:'Fully Paid',contactEmail:'existing@example.test',checkIn:'2028-01-05',checkOut:'2028-01-08',lastNight:'2028-01-07',nights:3,guestCount:2})) assert.equal(existing[key],value);
+  assert.equal(existing.suites[0].pin,'8765-900'); assert.equal(existing.suites[0].bedConfig,'King Bed');
+  const saved=structuredClone(h.responses.get('87654321_Tibo'));
+  let writes=0; h.DataStore.saveImportResponse=async()=>{writes++;}; h.DataStore.saveImportBooking=async()=>{writes++;};
+  await h.processNightsBridgeImport();
+  assert.equal(writes,0,'repeat import of identical information must not make writes');
+  assert.deepEqual(h.responses.get('87654321_Tibo'),saved);
+});
+
+test('import fills blank last-night from existing checkout instead of replacing saved dates', () => {
+  const h=harness(), record={checkIn:'2028-01-05',checkOut:'2028-01-08',lastNight:'',nights:null};
+  assert.equal(h.fillMissingStay(record,{checkIn:'2027-12-29',checkOut:'2028-01-01'}),true);
+  assert.deepEqual(record,{checkIn:'2028-01-05',checkOut:'2028-01-08',lastNight:'2028-01-07',nights:3});
+});
+
+test('guest form reset clears names, private notes and checkbox selections before a different PIN session', () => {
+  const h=harness();
+  const text={type:'text',tagName:'INPUT',value:'Prior room guest',defaultValue:''};
+  const area={type:'textarea',tagName:'TEXTAREA',value:'Prior room private information',defaultValue:''};
+  const box={type:'checkbox',checked:true,defaultChecked:false,closest:()=>({classList:{toggle(){}}})};
+  const radio={type:'radio',checked:false,defaultChecked:true,closest:()=>({classList:{toggle(){}}})};
+  h.doc.getElementById=()=>({querySelectorAll:()=>[text,area,box,radio]});
+  h.resetGuestFormFields();
+  assert.equal(text.value,''); assert.equal(area.value,''); assert.equal(box.checked,false); assert.equal(radio.checked,true);
+});
+
+for (let rejectAt=0;rejectAt<3;rejectAt++) {
+  test(`Clear All Bookings stops on No at confirmation ${rejectAt+1} and makes no delete call`, async () => {
+    let confirmations=0, clears=0;
+    const h=harness({confirm:()=>confirmations++!==rejectAt});
+    h.DataStore.getUserRole=async()=> 'admin';
+    h.bookings.push({nbid:'99900001'});
+    h.DataStore.clearAllBookings=async()=>{clears++;};
+    const status={hidden:true,style:{},textContent:''};
+    h.doc.getElementById=id=>id==='clearBookingsStatus'?status:null;
+    await h.app.clearDatabaseAction();
+    assert.equal(confirmations,rejectAt+1); assert.equal(clears,0);
+    assert.equal(h.bookings.length,1); assert.match(status.textContent,/cancelled.*Nothing was deleted/i);
+  });
+}
+
+test('Clear All Bookings issues exactly one clear only after three confirmations and verifies empty dashboard', async () => {
+  let confirmations=0, clears=0;
+  const h=harness({confirm:()=>{confirmations++;return true;}});
+  h.DataStore.getUserRole=async()=> 'admin';
+  h.bookings.push({nbid:'99900001'});
+  h.DataStore.clearAllBookings=async()=>{clears++;h.bookings.length=0;};
+  const status={hidden:true,style:{},textContent:''};
+  h.doc.getElementById=id=>id==='clearBookingsStatus'?status:{style:{}};
+  await h.app.clearDatabaseAction();
+  assert.equal(confirmations,3); assert.equal(clears,1);
+  assert.equal(h.bookings.length,0); assert.match(status.textContent,/were cleared/);
+});
+
+test('Clear All Bookings reports failures and never claims success when database still contains a booking', async () => {
+  const h=harness({confirm:()=>true});
+  h.DataStore.getUserRole=async()=> 'admin';
+  h.bookings.push({nbid:'99900001'});
+  h.DataStore.clearAllBookings=async()=>{};
+  const status={hidden:true,style:{},textContent:''};
+  h.doc.getElementById=id=>id==='clearBookingsStatus'?status:null;
+  await h.app.clearDatabaseAction();
+  assert.match(status.textContent,/could not be verified/);
+  assert.equal(h.bookings.length,1);
+});
+
+test('production clear is restricted to admin, uses a filtered delete, and checks exact remaining count (mock database)', async () => {
+  const h=harness(); let deletes=0;
+  h.DataStore.getUserRole=async()=> 'admin';
+  h.DataStore.db={from:table=>{
+    assert.equal(table,'bookings');
+    return {delete:()=>({neq:async(key,val)=>{assert.equal(key,'nbid');assert.equal(val,'');deletes++;return {error:null};}}),
+      select:async()=>({error:null,count:0})};
+  }};
+  await h.DataStore.clearAllBookings();
+  assert.equal(deletes,1);
+  h.DataStore.getUserRole=async()=> 'anchor';
+  await assert.rejects(h.DataStore.clearAllBookings(),/Administrator/);
+  assert.equal(deletes,1);
+});
+
+test('optimistic import writes fail rather than replacing a response or booking changed since read', async () => {
+  const h=harness();
+  const filters=[];
+  h.DataStore.importBookingVersions=new Map([['1234','old-version']]);
+  h.DataStore.importResponseVersions=new Map([[JSON.stringify(['1234','Tibo']),'old-response-version']]);
+  h.DataStore.db={from:table=>({update:()=>({
+    eq(key,val){filters.push([table,key,val]);return this;},
+    select(){return this;},
+    maybeSingle:async()=>({data:null,error:null})
+  })})};
+  await assert.rejects(h.DataStore.saveImportBooking({nbid:'1234'}),/changed during import/);
+  await assert.rejects(h.DataStore.saveImportResponse('1234','Tibo',{},false),/updated their form during import/);
+  assert.ok(filters.some(([table,key,value])=>table==='bookings' && key==='updated_at' && value==='old-version'));
+  assert.ok(filters.some(([table,key,value])=>table==='responses' && key==='updated_at' && value==='old-response-version'));
+});
+
+test('partial anonymous linked row for Guest #2 never fills Guest #1 medical information', async () => {
+  const h=harness();
+  const b={nbid:'87654321',checkIn:'2027-12-29',checkOut:'2028-01-01',guestCount:2,suites:[{name:'Tibo',guestCount:2,bedConfig:'King Bed',status:'Partial'}]};
+  h.bookings.push(b);
+  h.responses.set('87654321_Tibo',{nbid:b.nbid,suite:'Tibo',Status:'Partial',Guest1FullName:'First Guest',Guest2FullName:'Second Guest',HasGuest2:'Yes'});
+  const sheet=h.detectGuestSheetColumns([['NBID','Room','Guest #','Medical / Allergy Information'],[b.nbid,'Tibo','2','Example allergy']]);
+  assert.equal((await h.applyLinkedGuestSheet(sheet,[b])).guestsLinkedCount,1);
+  const response=h.responses.get('87654321_Tibo');
+  assert.equal(response.Guest1MedicalConditions,undefined);
+  assert.equal(response.Guest2MedicalConditions,'Example allergy');
 });

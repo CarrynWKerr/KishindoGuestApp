@@ -67,16 +67,25 @@ export function findBookingForPin(bookings, pin) {
 }
 
 export function publicGuestSession(booking, suite) {
+  const suites = booking.suites || [];
+  const explicitCount = Number(suite.guestCount);
+  const overall = Number(booking.guestCount);
+  const index = suites.findIndex(item => item.name === suite.name);
+  const suiteCount = explicitCount > 0 && Number.isFinite(explicitCount)
+    ? Math.min(4, Math.ceil(explicitCount))
+    : Math.max(1, Math.min(4, overall > 0 && suites.length
+      ? Math.floor(overall / suites.length) + (index >= 0 && index < overall % suites.length ? 1 : 0)
+      : 1));
   return {
     booking: {
       nbid: booking.nbid,
       checkIn: booking.checkIn,
       checkOut: booking.checkOut,
       nights: booking.nights,
-      guestCount: booking.guestCount,
+      guestCount: suiteCount,
       suites: [{
         name: suite.name,
-        guestCount: suite.guestCount,
+        guestCount: suiteCount,
         bedConfig: suite.bedConfig
       }]
     },

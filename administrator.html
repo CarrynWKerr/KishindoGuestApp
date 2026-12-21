@@ -16,7 +16,7 @@
   <meta name="description" content="Kishindo Conservation Reserve — Lodge Anchor Operations & Administration">
 
   <!-- Stylesheet -->
-  <link rel="stylesheet" href="styles.css?v=20261221-special-interests">
+  <link rel="stylesheet" href="styles.css?v=20261221-safe-suite-import">
 
   <!-- Supabase client & SheetJS -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -134,6 +134,7 @@
           </div>
         </div>
 
+        <p id="clearBookingsStatus" role="status" aria-live="polite" hidden style="margin:0 0 16px;padding:10px 12px;border-left:3px solid var(--olive-sage);background:var(--sand-light);font-size:13px;"></p>
         <!-- Bookings List -->
         <div id="staffBookingsList"></div>
       </div>
@@ -656,8 +657,10 @@
       </div>
       <div class="modal-body">
         <p style="font-size:13px; color:var(--charcoal-muted); margin-bottom:16px;">
-          Upload your raw <strong>NightsBridge <code>.xlsx</code> Booking Summary</strong> (Master) and, optionally, your <strong>Linked Guest Details Spreadsheet</strong>. Guest names, nationality, room/bed setup, dietary, medical, insurance, travel, and contact details are joined by <strong>NBID + Room + Guest #</strong>. You can also upload the Guest Sheet alone to enrich existing bookings.
+          Upload your raw <strong>NightsBridge <code>.xlsx</code> Booking Summary</strong> (Master) and, optionally, your <strong>Linked Guest Details Spreadsheet</strong>. Guest names, nationality, room/bed setup, dietary, medical, insurance, travel, and contact details are joined by <strong>NBID + Room + Guest #</strong>. You can also upload the Guest Sheet alone to fill missing information. Existing answers are preserved. Guest numbering starts at 1 in every suite.
         </p>
+
+        <p style="font-size:12px;color:var(--charcoal-muted);margin-bottom:12px;"><strong>Fill missing information only.</strong> Existing booking and guest answers are preserved. Guest numbering starts at 1 for each suite.</p>
 
         <!-- SECTION 1: MASTER BOOKING SUMMARY -->
         <div style="border:1px solid var(--border-light); border-radius:var(--radius-sm); padding:14px; background:var(--bg-page); margin-bottom:16px;">
@@ -771,6 +774,6 @@
   </div>
 
   <!-- Application Engine -->
-  <script src="app.js?v=20261221-special-interests"></script>
+  <script src="app.js?v=20261221-safe-suite-import"></script>
 </body>
 </html>
