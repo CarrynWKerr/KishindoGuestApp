@@ -9,7 +9,7 @@ function harness() {
   const doc = { addEventListener() {}, getElementById: () => null };
   const window = { location: { hostname: 'localhost', origin: 'https://test.example', pathname: '/admin' } };
   const source = readFileSync(new URL('../app.js', import.meta.url), 'utf8').replace(/\}\)\(\);\s*$/, `
-    window.__test = { detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview };
+    window.__test = { detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview, buildOperationsSummary, renderRoomingDetailCards };
     loadStaffDashboard = async () => {};
     closeNightsBridgeModal = () => {};
   })();`);
@@ -20,7 +20,7 @@ function harness() {
   h.DataStore.saveBooking = async b => { const i = bookings.findIndex(x=>x.nbid === b.nbid); if(i === -1) bookings.push(b); else bookings[i] = b; };
   h.DataStore.getResponse = async (nbid,suite) => responses.get(nbid+'_'+suite) || null;
   h.DataStore.saveResponse = async (nbid,suite,response,isComplete) => { responses.set(nbid+'_'+suite, {...response, Status: isComplete ? 'Complete' : 'Partial'}); };
-  h.bookings = bookings; h.responses = responses; h.notices = notices; h.doc = doc;
+  h.bookings = bookings; h.responses = responses; h.notices = notices; h.doc = doc; h.storage = storage;
   return h;
 }
 
@@ -196,7 +196,7 @@ test('CSV report keeps columns aligned for guest rows and pending suites; no sep
   const h=harness();
   const b={nbid:'87654321', checkIn:'2027-12-29',checkOut:'2028-01-01',lastNight:'2027-12-31',guestCount:2,suites:[{name:'Tibo',status:'Partial',guestCount:2,bedConfig:'King Bed'},{name:'Zaria',status:'Pending',guestCount:2}]};
   h.bookings.push(b);
-  h.responses.set('87654321_Tibo',{Guest1FullName:'Test Guest',ArrivalDetails:'Pickup',FlightInDetails:'Legacy flight',DepartureDetails:'Transfer',Status:'Partial'});
+  h.responses.set('87654321_Tibo',{Guest1FullName:'Test Guest',ArrivalDetails:'Pickup',FlightInDetails:'Legacy flight',DepartureDetails:'Transfer',ReasonsForStayOther:'Bird photography',Status:'Partial'});
   let csv='';
   h.doc.createElement=()=>({setAttribute:(key,value)=>{if(key==='href')csv=decodeURI(value).split('data:text/csv;charset=utf-8,')[1];},click(){}});
   h.doc.body={appendChild(){},removeChild(){}};
@@ -209,6 +209,7 @@ test('CSV report keeps columns aligned for guest rows and pending suites; no sep
   assert.equal(rows[1][rows[0].indexOf('Departure_Information')],'Transfer');
   assert.equal(rows[1][rows[0].indexOf('Last_Night')],'2027-12-31');
   assert.equal(rows[0].includes('Flight_In_Details'),false);
+  assert.equal(rows[1][rows[0].indexOf('Other_Specific_Interests')],'Bird photography');
 });
 
 test('dashboard sorts by check-in date first and by numeric NBID for the same date', () => {
@@ -292,4 +293,48 @@ test('cancelled email preview does not include a guest invitation or imply a pay
   h.updateEmailPreview({nbid:'87654321',bookingType:'Direct',contactName:'Test Guest',checkIn:'2027-12-29',checkOut:'2028-01-01',suites:[{name:'Tibo',pin:'8765-123'}]},'cancelled');
   assert.match(element.textContent,/RESERVATION CANCELLED/);
   assert.doesNotMatch(element.textContent,/Guest Portal|PIN:|8765-123|fully paid|refund/i);
+});
+
+test('Special Instructions auto-map to Other specific interests in both spreadsheet previews', () => {
+  const h=harness(), sheet=[[...headers,'Special Instructions','Special Occasions'],[...sample,'Bird photography; sunrise','Anniversary']];
+  for (const fn of [h.detectNightsBridgeColumns,h.detectGuestSheetColumns]) {
+    const parsed=fn(sheet);
+    assert.equal(parsed.interestsIdx,headers.length);
+    assert.equal(parsed.notesIdx,headers.length+1);
+    const el={style:{},innerHTML:''};
+    h.doc.getElementById=()=>el;
+    if (fn===h.detectNightsBridgeColumns) h.renderNightsBridgeMappingPreview(parsed);
+    else h.renderGuestSheetMappingPreview(parsed);
+    assert.match(el.innerHTML,/<strong>Other specific interests:<\/strong>/);
+    assert.match(el.innerHTML,/Special Instructions/);
+  }
+});
+
+test('imported instructions prefill the exact guest form field, merge with existing interests, and do not overwrite special occasions', async () => {
+  const h=harness(), ui=installImportUI(h);
+  h.State.pendingParsedColumns=h.detectNightsBridgeColumns([[...headers,'Special Instructions'],[...sample,'Bird photography; sunrise']]);
+  h.responses.set('87654321_Tibo',{nbid:'87654321',suite:'Tibo',Guest1FullName:'Dr Alex Morgan van Dijk',ReasonsForStayOther:'Landscape photography',SpecialOccasions:'Anniversary'});
+  await h.processNightsBridgeImport();
+  let response=h.responses.get('87654321_Tibo');
+  assert.equal(ui.status.dataset.kind,'success');
+  assert.equal(response.ReasonsForStayOther,'Landscape photography; Bird photography; sunrise');
+  assert.equal(response.SpecialOccasions,'Anniversary');
+  await h.processNightsBridgeImport();
+  response=h.responses.get('87654321_Tibo');
+  assert.equal(response.ReasonsForStayOther,'Landscape photography; Bird photography; sunrise');
+  assert.match(h.buildOperationsSummary(h.bookings[0],[response]),/Special instructions: Landscape photography; Bird photography; sunrise; Anniversary/);
+  const el={innerHTML:''}; h.doc.getElementById=()=>el;
+  h.renderRoomingDetailCards(h.bookings[0],[response]);
+  assert.match(el.innerHTML,/Other specific interests:<\/strong> Landscape photography; Bird photography; sunrise/);
+  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  assert.match(html,/<textarea name="ReasonsForStayOther"/);
+});
+
+test('older saved Special Instructions mapping is redirected away from Special Occasions', () => {
+  const h=harness(), sheet=[[...headers,'Special Instructions','Special Occasions'],[...sample,'Bird photography','Anniversary']];
+  const signature=h.detectGuestSheetColumns(sheet).headerSignature;
+  h.storage.set('kishindo_nb_guest_col_map_v2',JSON.stringify({[signature]:{notesIdx:headers.length}}));
+  const parsed=h.detectGuestSheetColumns(sheet);
+  assert.equal(parsed.interestsIdx,headers.length);
+  assert.equal(parsed.notesIdx,headers.length+1);
 });

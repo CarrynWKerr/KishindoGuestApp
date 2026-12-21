@@ -1250,7 +1250,7 @@
     const arrivalMethod = uniqueDetails(responses.map(r => travelInformation(r, 'arrival') || (Array.isArray(r.TransportMethod) ? r.TransportMethod.join(', ') : r.TransportMethod)));
     const departureMethod = uniqueDetails(responses.map(r => travelInformation(r, "departure")));
     const insurance = uniqueDetails(responses.map(r => r.InsuranceDetails));
-    const specialRequests = responses.map(r => r.SpecialOccasions).filter(Boolean).join('; ') || 'None';
+    const specialRequests = [...new Set(responses.flatMap(r => [r.ReasonsForStayOther, r.SpecialOccasions]).filter(Boolean))].join('; ') || 'None';
 
     const lines = [
       `- Guest Names: ${guestListStr}`,
@@ -1455,6 +1455,7 @@ https://kishindowild.com/`;
             <p><strong>Dietary:</strong> ${dietList.length ? escapeImportHtml(dietList.join('; ')) : 'None declared'}</p>
             <p><strong>Medical:</strong> ${medList.length ? escapeImportHtml(medList.join('; ')) : 'None declared'}</p>
             <p><strong>Special Requests:</strong> ${escapeImportHtml(resp.SpecialOccasions || resp.AdditionalInformation || 'None')}</p>
+            <p><strong>Other specific interests:</strong> ${escapeImportHtml(resp.ReasonsForStayOther || 'None')}</p>
             <p><strong>Travel Mode:</strong> ${escapeImportHtml(Array.isArray(resp.TransportMethod) ? resp.TransportMethod.join(', ') : (resp.TransportMethod || 'TBC'))}</p>
             <p><strong>Arrival information:</strong> ${escapeImportHtml(travelInformation(resp, 'arrival') || 'TBC')}</p>
             <p><strong>Departure information:</strong> ${escapeImportHtml(travelInformation(resp, 'departure') || 'TBC')}</p>
@@ -1502,7 +1503,7 @@ https://kishindowild.com/`;
         'Travel_Insurance',
         'Additional_Notes',
         'How_Did_You_Hear',
-        'Form_Status', 'Guest_Prefix', 'Guest_First_Name', 'Guest_Surname', 'Arrival_Information', 'Departure_Information', 'Guest_Insurance_Information', 'Last_Night'
+        'Form_Status', 'Guest_Prefix', 'Guest_First_Name', 'Guest_Surname', 'Arrival_Information', 'Departure_Information', 'Guest_Insurance_Information', 'Last_Night', 'Other_Specific_Interests'
       ]
     ];
 
@@ -1549,7 +1550,7 @@ https://kishindowild.com/`;
               resp.InsuranceDetails || '',
               resp.AdditionalInformation || '',
               resp.HowDidYouHear || '',
-              resp.Status || s.status, ...Object.values(namePartsForResponse(resp, i)), travelInformation(resp, "arrival", i), travelInformation(resp, "departure", i), resp[`Guest${i}InsuranceDetails`] || resp.InsuranceDetails || '', b.lastNight || ''
+              resp.Status || s.status, ...Object.values(namePartsForResponse(resp, i)), travelInformation(resp, "arrival", i), travelInformation(resp, "departure", i), resp[`Guest${i}InsuranceDetails`] || resp.InsuranceDetails || '', b.lastNight || '', resp.ReasonsForStayOther || ''
             ]);
           }
         }
@@ -1574,7 +1575,7 @@ https://kishindowild.com/`;
             'Pending Submission',
             '', '', '', '', 'None declared', 'None declared',
             '', '', '', '', '', '', '', '', '', '',
-            s.status, '', '', '', '', '', '', b.lastNight || ''
+            s.status, '', '', '', '', '', '', b.lastNight || '', resp.ReasonsForStayOther || ''
           ]);
         }
       }
@@ -1742,7 +1743,7 @@ https://kishindowild.com/`;
       "Dietary Requirements", "Medical Conditions / Allergies",
       "Check-In Date", "Check-Out Date", "Nights", "Lead Contact", "Guest Contact Numbers",
       "Emergency Contact", "Special Occasions", "Form Status",
-      "Guest Prefix", "Guest First Name", "Guest Surname", "Arrival Information", "Departure Information", "Insurance Information", "Last Night"
+      "Guest Prefix", "Guest First Name", "Guest Surname", "Arrival Information", "Departure Information", "Insurance Information", "Last Night", "Other specific interests"
     ];
 
     // 2. Sheets: Guest 1, Guest 2, Guest 3, Guest 4
@@ -1775,7 +1776,7 @@ https://kishindowild.com/`;
               resp.GuestContactNumbers || "",
               resp.EmergencyContactDetails || "",
               resp.SpecialOccasions || "",
-              resp.Status || s.status, ...Object.values(namePartsForResponse(resp, guestIdx)), travelInformation(resp, "arrival", guestIdx), travelInformation(resp, "departure", guestIdx), resp[`Guest${guestIdx}InsuranceDetails`] || resp.InsuranceDetails || "", b.lastNight || ""
+              resp.Status || s.status, ...Object.values(namePartsForResponse(resp, guestIdx)), travelInformation(resp, "arrival", guestIdx), travelInformation(resp, "departure", guestIdx), resp[`Guest${guestIdx}InsuranceDetails`] || resp.InsuranceDetails || "", b.lastNight || "", resp.ReasonsForStayOther || ""
             ]);
           }
         }
@@ -1793,7 +1794,7 @@ https://kishindowild.com/`;
         "Visited Before", "Visit Year", "Dietary Requirements", "Medical Conditions / Allergies",
         "Reasons For Stay", "Special Occasions", "Transport Method", "Check-In Time",
         "Guest Contact Numbers", "Emergency Contact", "Travel Insurance", "Additional Notes", "Form Status",
-        "Guest Prefix", "Guest First Name", "Guest Surname", "Arrival Information", "Departure Information", "Guest Insurance Information", "Last Night"
+        "Guest Prefix", "Guest First Name", "Guest Surname", "Arrival Information", "Departure Information", "Guest Insurance Information", "Last Night", "Other specific interests"
       ]
     ];
 
@@ -1818,7 +1819,7 @@ https://kishindowild.com/`;
               Array.isArray(resp.TransportMethod) ? resp.TransportMethod.join("; ") : (resp.TransportMethod || ""),
               resp.CheckInTime || "", resp.GuestContactNumbers || "", resp.EmergencyContactDetails || "",
               resp.InsuranceDetails || "", resp.AdditionalInformation || "", resp.Status || s.status,
-              ...Object.values(namePartsForResponse(resp, i)), travelInformation(resp, "arrival", i), travelInformation(resp, "departure", i), resp[`Guest${i}InsuranceDetails`] || resp.InsuranceDetails || "", b.lastNight || ""
+              ...Object.values(namePartsForResponse(resp, i)), travelInformation(resp, "arrival", i), travelInformation(resp, "departure", i), resp[`Guest${i}InsuranceDetails`] || resp.InsuranceDetails || "", b.lastNight || "", resp.ReasonsForStayOther || ""
             ]);
           }
         }
@@ -1827,7 +1828,7 @@ https://kishindowild.com/`;
             b.nbid, normalizeBookingStage(b.stage), b.bookingType, b.contactName, b.contactEmail,
             b.checkIn, b.checkOut, b.nights, s.name, s.pin, s.bedConfig,
             "Guest 1", "", "Pending Submission", "", "", "", "", "None declared", "None declared",
-            "", "", "", "", "", "", "", "", s.status, "", "", "", "", "", "", b.lastNight || ""
+            "", "", "", "", "", "", "", "", s.status, "", "", "", "", "", "", b.lastNight || "", resp.ReasonsForStayOther || ""
           ]);
         }
       }
@@ -2181,7 +2182,8 @@ https://kishindowild.com/`;
       departureDetailsIdx: findCol(["departureinformation", "departuredetails", "departurenotes", "departuretransport", "departuretransfer", "departuremethod", "traveldeparture", "departureflightdetails", "flightoutdetails", "departureflight", "flightout", "outboundflight"], /date|checkout|lastnight/i),
       dobIdx: findCol(["dateofbirth", "birthdate", "birthday", "dob"]),
       phoneIdx: findCol(["mobile", "cellphone", "cell", "telephone", "phone", "tel", "contactnumber", "contactno", "whatsapp"]),
-      notesIdx: findCol(["specialrequests", "specialoccasions", "guestnotes", "requests", "comments", "notes", "remarks"], /arrival|departure|medical|diet|insurance/i)
+      interestsIdx: findCol(["specialinstructions", "otherspecificinterests", "reasonsforstayother", "specificinterests", "guestinterests"], /arrival|departure|medical|diet|insurance/i),
+      notesIdx: findCol(["specialrequests", "specialoccasions", "guestnotes", "requests", "comments", "notes", "remarks"], /arrival|departure|medical|diet|insurance|instruction|interest/i)
     };
   }
 
@@ -2263,8 +2265,15 @@ https://kishindowild.com/`;
   function restoreImportMapping(parsed, storageKey) {
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey) || "{}")[parsed.headerSignature] || {};
+      const autoNotesIdx = parsed.notesIdx;
       for (const [key, idx] of Object.entries(saved)) {
         if (key.endsWith("Idx") && Object.hasOwn(parsed, key) && Number.isInteger(idx) && idx >= -1 && idx < parsed.rawHeaders.length) parsed[key] = idx;
+      }
+      // Redirect an older saved mapping of Special Instructions away from celebrations.
+      const oldNotesHeader = String(parsed.rawHeaders[parsed.notesIdx] || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (/specialinstructions|otherspecificinterests|reasonsforstayother/.test(oldNotesHeader)) {
+        if (!Object.hasOwn(saved, "interestsIdx")) parsed.interestsIdx = parsed.notesIdx;
+        parsed.notesIdx = autoNotesIdx === parsed.interestsIdx ? -1 : autoNotesIdx;
       }
     } catch(e) {}
     return parsed;
@@ -2287,7 +2296,8 @@ https://kishindowild.com/`;
     ["Insurance Provider", "insuranceProviderIdx"],
     ["Insurance Policy Number", "insurancePolicyIdx"],
     ["Arrival Information", "arrivalDetailsIdx"],
-    ["Departure Information", "departureDetailsIdx"]
+    ["Departure Information", "departureDetailsIdx"],
+    ["Other specific interests", "interestsIdx"]
   ];
 
   function detectNightsBridgeColumns(matrix) {
@@ -2801,7 +2811,7 @@ https://kishindowild.com/`;
 
   async function applyLinkedGuestSheet(parsedGuests, existingBookings, progress = () => {}) {
     const { dataRows, nbidIdx, roomIdx, guestNumIdx, guestTypeIdx, customerNoIdx,
-      countryIdx, dobIdx, emailIdx, phoneIdx, dietIdx, medIdx, notesIdx, bedIdx,
+      countryIdx, dobIdx, emailIdx, phoneIdx, dietIdx, medIdx, interestsIdx, notesIdx, bedIdx,
       insuranceIdx, insuranceProviderIdx, insurancePolicyIdx, arrivalDetailsIdx, departureDetailsIdx } = parsedGuests;
     const actorEmail = window.KishindoApp.currentStaffEmail || "system";
     const now = new Date().toISOString();
@@ -2814,7 +2824,7 @@ https://kishindowild.com/`;
     const addDistinct = (old, value) => {
       if (!value) return old || "";
       if (!old) return value;
-      return String(old).split("; ").includes(value) ? old : `${old}; ${value}`;
+      return (`; ${old}; `).includes(`; ${value}; `) ? old : `${old}; ${value}`;
     };
 
     const groups = new Map();
@@ -2852,7 +2862,8 @@ https://kishindowild.com/`;
         const phone = clean(phoneIdx);
         const dietary = clean(dietIdx);
         const medical = clean(medIdx);
-        const notes = clean(notesIdx);
+        const interests = clean(interestsIdx);
+        const notes = notesIdx !== interestsIdx ? clean(notesIdx) : "";
         const bedRaw = clean(bedIdx);
         const bed = normalizeImportBed(bedRaw);
         const insurance = addDistinct(clean(insuranceIdx), [clean(insuranceProviderIdx), clean(insurancePolicyIdx)].filter(Boolean).join(" · "));
@@ -2861,7 +2872,7 @@ https://kishindowild.com/`;
         const importedGuestNumber = parseInt(clean(guestNumIdx).replace(/[^0-9]/g, ""), 10);
         const requestedSlot = importedGuestNumber >= 1 && importedGuestNumber <= 4 ? importedGuestNumber : 0;
         const guestType = clean(guestTypeIdx);
-        if (![name.fullName, customerNumber, country, dob, email, phone, dietary, medical, notes, bedRaw, insurance, arrival, departure, guestType, requestedSlot].some(Boolean)) continue;
+        if (![name.fullName, customerNumber, country, dob, email, phone, dietary, medical, interests, notes, bedRaw, insurance, arrival, departure, guestType, requestedSlot].some(Boolean)) continue;
 
         if (!responseCache.has(targetSuite)) {
           responseCache.set(targetSuite, await DataStore.getResponse(booking.nbid, targetSuite) || { nbid: booking.nbid, suite: targetSuite });
@@ -2908,6 +2919,7 @@ https://kishindowild.com/`;
         } else if (medical && !response[k("HasMed")]) response[k("HasMed")] = "No";
         if (email) response.PrimaryEmail ||= email;
         if (phone) response.GuestContactNumbers = addDistinct(response.GuestContactNumbers, phone);
+        if (interests) response.ReasonsForStayOther = addDistinct(response.ReasonsForStayOther, interests);
         if (notes) response.SpecialOccasions = addDistinct(response.SpecialOccasions, notes);
         response.ArrivalDetails = travelInformation(response, "arrival");
         response.DepartureDetails = travelInformation(response, "departure");
