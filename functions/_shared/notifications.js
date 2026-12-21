@@ -6,6 +6,7 @@ export async function sendGuestEditNotification(env, {
   nbid,
   suite,
   isComplete,
+  submitted = false,
   updatedAt,
   staffUrl
 }) {
@@ -33,7 +34,7 @@ export async function sendGuestEditNotification(env, {
           'A guest saved changes to their Kishindo pre-arrival form.',
           `Booking: NBID ${bookingLabel}`,
           `Suite: ${suiteLabel}`,
-          `Form status: ${isComplete ? 'Submitted' : 'In progress'}`,
+          `Form status: ${submitted ? (isComplete?'Submitted — Complete':'Submitted — Partial (information outstanding)') : (isComplete?'Complete (saved)':'In progress')}`,
           `Saved at: ${updatedAt}`,
           `Staff portal: ${staffUrl}`
         ].join('\n')

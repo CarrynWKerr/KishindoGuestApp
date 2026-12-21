@@ -522,7 +522,7 @@
       localStorage.setItem('kishindo_initialized', 'true');
     },
 
-    async saveResponse(nbid, suite, data, isComplete = false) {
+    async saveResponse(nbid, suite, data, isComplete = false, {submitted = false} = {}) {
       const key = `${nbid}_${suite}`;
       const record = {
         ...data,
@@ -536,7 +536,8 @@
           method: 'POST',
           body: {
             response: data,
-            isComplete
+            isComplete,
+            submitted
           }
         });
         return {
@@ -545,6 +546,7 @@
           suite,
           Status: result.completion?.status || 'Partial',
           completion:result.completion,
+          notificationWarning:result.notificationWarning,
           updatedAt: result.updatedAt
         };
       }
@@ -882,7 +884,7 @@
 
     const isComplete = State.formData.Status === 'Complete';
     const ctaBtn = document.getElementById('welcomeCtaBtn');
-    ctaBtn.textContent = isComplete ? 'Review / Edit Your Form' : 'Curate Your Stay';
+    ctaBtn.textContent = isComplete ? 'Review / Edit Your Form' : State.formData.Status==='Partial' ? 'Continue Your Form' : 'Curate Your Stay';
   }
 
   // ── 7. Multi-step Form Flow ──
@@ -911,6 +913,7 @@
     resetGuestFormFields();
     evaluateVisibleSections();
     State.currentSectionIndex = 0;
+    State.showMissingFields=State.formData.Status==='Partial';
     populateFormFields();
     syncConditionalFieldVisibility();
     renderCurrentSection();
@@ -940,45 +943,53 @@
     const sectionNumber = activeEl?.querySelector('.step-number');
     if(sectionNumber) sectionNumber.textContent = `Section ${State.currentSectionIndex+1} of ${State.visibleSections.length}`;
     if(State.showMissingFields) showGuestOutstanding(currentGuestCompletion());
+    else {const panel=document.getElementById('completionMissingPanel');if(panel){panel.hidden=true;panel.textContent='';}}
 
     // Nav buttons
     document.getElementById('formPrevBtn').style.visibility = State.currentSectionIndex > 0 ? 'visible' : 'hidden';
     const nextBtn = document.getElementById('formNextBtn');
     const isLast = State.currentSectionIndex === State.visibleSections.length - 1;
-    nextBtn.textContent = isLast ? 'Complete & Submit' : 'Continue →';
+    nextBtn.textContent = isLast ? 'Save & Submit' : 'Continue →';
+    const saveNow=document.getElementById('formSaveNowBtn');
+    if(saveNow)saveNow.hidden=isLast;
 
     window.scrollTo(0, 0);
   }
 
+  async function runGuestFormAction(action) {
+    if(State.guestSaving)return;
+    State.guestSaving=true;
+    const buttons=['formNextBtn','formPrevBtn','formSaveNowBtn'].map(id=>document.getElementById(id)).filter(Boolean);
+    buttons.forEach(button=>button.disabled=true);
+    try{await action();}
+    catch(error){showAutosaveError(error);alert(error?.message||'Your answers could not be saved. Please retry.');}
+    finally{State.guestSaving=false;buttons.forEach(button=>button.disabled=false);}
+  }
+
   async function nextFormStep() {
-    if (State.guestSaving) return;
-    State.guestSaving = true;
-    const next=document.getElementById('formNextBtn'),prev=document.getElementById('formPrevBtn');
-    if(next) next.disabled=true;
-    if(prev) prev.disabled=true;
-    try {
+    return runGuestFormAction(async()=>{
       await saveCurrentStepFields(false);
       evaluateVisibleSections();
-      if (State.currentSectionIndex >= State.visibleSections.length - 1) {
+      if(State.currentSectionIndex>=State.visibleSections.length-1){
         await completeFormSubmission();
-      } else {
+      }else{
         await saveCurrentStepFields();
         State.currentSectionIndex++;
         renderCurrentSection();
       }
-    } catch(error) { showAutosaveError(error); }
-    finally { State.guestSaving=false; if(next)next.disabled=false;if(prev)prev.disabled=false; }
+    });
+  }
+
+  async function submitFormNow() {
+    return runGuestFormAction(completeFormSubmission);
   }
 
   async function prevFormStep() {
-    if (State.guestSaving) return;
-    State.guestSaving=true;
-    try {
+    return runGuestFormAction(async()=>{
       await saveCurrentStepFields();
       if(State.currentSectionIndex>0){State.currentSectionIndex--;renderCurrentSection();}
-      else showScreen("guestWelcomeScreen");
-    } catch(error){showAutosaveError(error);}
-    finally{State.guestSaving=false;}
+      else showScreen('guestWelcomeScreen');
+    });
   }
 
   function getActiveGuestCount() {
@@ -1175,7 +1186,8 @@
       const saved=await DataStore.saveResponse(State.activeSession.nbid,State.activeSession.suite,State.formData,completion.status==='Complete');
       State.formData.Status=saved?.completion?.status || completion.status;
       if(State.showMissingFields) showGuestOutstanding(saved?.completion || completion);
-      flashAutosave();
+      if(saved?.notificationWarning)showAutosaveError({saved:true,message:saved.notificationWarning});
+      else flashAutosave();
     }
   }
 
@@ -1290,7 +1302,7 @@
       if(!groups.has(item.section))groups.set(item.section,[]);
       groups.get(item.section).push(item.label);
     }
-    panel.innerHTML=`<strong>Still to complete (${completion.outstanding.length})</strong><p style="font-size:13px;margin:6px 0;">Your answers can be saved now. Complete these outstanding items before submitting your suite.</p>`+
+    panel.innerHTML=`<strong>Still to complete (${completion.outstanding.length})</strong><p style="font-size:13px;margin:6px 0;">You can submit now. Complete these outstanding items whenever the information becomes available.</p>`+
       [...groups.entries()].map(([section,items])=>`<div style="margin-top:8px;font-size:13px;"><button type="button" class="btn btn-outline btn-sm" data-missing-section="${escapeImportHtml(section)}">Review ${escapeImportHtml(ALL_SECTIONS.find(s=>s.id===section)?.title||'details')}</button><ul style="margin:4px 0 0 20px;">${items.map(label=>`<li>${escapeImportHtml(label)}</li>`).join('')}</ul></div>`).join('');
     panel.querySelectorAll('[data-missing-section]').forEach(button=>button.addEventListener('click',async()=>{
       if(State.guestSaving)return;
@@ -1301,31 +1313,40 @@
     }));
   }
 
+  function renderGuestSubmission(completion,warning) {
+    const fullyComplete=completion.status==='Complete';
+    const count=completion.outstanding.length;
+    const heading=document.getElementById('guestSubmissionHeading');
+    const message=document.getElementById('guestSubmissionMessage');
+    const status=document.getElementById('guestSubmissionStatus');
+    const edit=document.getElementById('guestSubmissionEditBtn');
+    const warningEl=document.getElementById('guestSubmissionWarning');
+    if(heading)heading.textContent=fullyComplete?'Your Stay is Being Curated':'Your Information Has Been Saved';
+    if(message)message.textContent=fullyComplete
+      ?'Thank you for sharing your preferences with us. Our team has received your information and is preparing for your stay.'
+      :'Thank you for sharing the information you have. You can return at any time using your suite PIN to add the remaining details.';
+    if(status){
+      status.textContent=fullyComplete?'Complete — all mandatory information received':`Submitted · ${count} outstanding field${count===1?'':'s'}`;
+      status.classList.toggle('is-partial',!fullyComplete);
+    }
+    if(edit)edit.textContent=fullyComplete?'Edit My Answers':'Review / Complete Outstanding Information';
+    if(warningEl){warningEl.hidden=!warning;warningEl.textContent=warning||'';}
+    showScreen('guestCompleteScreen');
+  }
+
   async function completeFormSubmission() {
     await saveCurrentStepFields(false);
-    let completion=currentGuestCompletion();
-    if (State.activeSession) {
-      try {
-        const saved=await DataStore.saveResponse(State.activeSession.nbid,State.activeSession.suite,State.formData,completion.status==='Complete');
-        completion=saved?.completion||completion;
-        State.formData.Status=completion.status;
-      } catch (error) {
-        showAutosaveError(error);
-        alert(error.saved
-          ? 'Your answers were saved, but Reservations could not be notified. Please retry or contact the lodge.'
-          : 'Your form could not be securely saved. Please retry.');
-        return;
-      }
-    }
-    if(completion.status!=='Complete'){
-      State.showMissingFields=true;
-      showGuestOutstanding(completion);
-      document.getElementById('completionMissingPanel')?.scrollIntoView({behavior:'smooth',block:'start'});
-      return;
-    }
-    State.showMissingFields=false;
+    if(!State.activeSession)throw new Error('Your guest session has expired. Please sign in with your suite PIN.');
+    let completion=currentGuestCompletion(),warning;
+    const saved=await DataStore.saveResponse(State.activeSession.nbid,State.activeSession.suite,State.formData,completion.status==='Complete',{submitted:true});
+    completion=saved?.completion||completion;
+    warning=saved?.notificationWarning;
+    State.formData.Status=completion.status;
+    State.showMissingFields=completion.outstanding.length>0;
     showGuestOutstanding(completion);
-    showScreen('guestCompleteScreen');
+    // Completing every mandatory field is a status calculation, not a condition
+    // of submission. An incomplete form is saved and acknowledged just as a complete one.
+    renderGuestSubmission(completion,warning);
   }
 
   // Preserve previously saved flight text inside the consolidated travel fields.
@@ -3974,6 +3995,7 @@ Some earlier records may already have been saved. Correct the issue, then retry 
     handleStaffLogin,
     startGuestForm,
     nextFormStep,
+    submitFormNow,
     prevFormStep,
     openBookingDetail,
     closeBookingDetail,

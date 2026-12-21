@@ -115,3 +115,28 @@ test('server marks a genuinely complete response Complete even when client sends
    assert.equal(saved.p_is_complete,true);
  }finally{globalThis.fetch=originalFetch;console.info=originalInfo;}
 });
+
+test('submitting partial guest information succeeds even if the optional email notification fails',async()=>{
+ const originalFetch=globalThis.fetch,originalError=console.error;
+ console.error=()=>{};
+ const nonce='a'.repeat(43),tag=createHash('sha256').update(nonce+':1234567').digest('hex').slice(0,12);
+ let saved;
+ globalThis.fetch=async(input,options)=>{
+  const url=new URL(input);
+  if(url.pathname==='/rest/v1/guest_sessions')return Response.json({nbid:'1234',suite:'Tibo',expires_at:new Date(Date.now()+60000).toISOString()});
+  if(url.pathname==='/rest/v1/bookings')return Response.json([{nbid:'1234',booking_data:{nbid:'1234',suites:[{name:'Tibo',pin:'1234-567',guestCount:1}]}}]);
+  if(url.pathname==='/rest/v1/rpc/save_guest_response'){saved=JSON.parse(options.body);return Response.json(new Date().toISOString());}
+  if(url.hostname==='api.resend.com')return new Response(null,{status:500});
+  throw Error('Unexpected request');
+ };
+ try{
+  const request=new Request('https://test.example/api/guest/response',{method:'POST',headers:{Authorization:'Bearer v2_'+nonce+'_'+tag,'Content-Type':'application/json'},body:JSON.stringify({submitted:true,isComplete:false,response:{Guest1FullName:'Synthetic Guest'}})});
+  const response=await onRequestPost({request,env:{SUPABASE_URL:'https://test-project.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'test-service-role-key',RESEND_API_KEY:'test-key',RESEND_FROM_EMAIL:'portal@example.com'}});
+  assert.equal(response.status,200);
+  const result=await response.json();
+  assert.equal(result.ok,true);assert.equal(result.completion.status,'Partial');
+  assert.equal(result.notificationSent,false);assert.match(result.notificationWarning,/answers were saved/);
+  assert.equal(saved.p_is_complete,false);
+  assert.deepEqual(saved.p_response,{Guest1FullName:'Synthetic Guest'});
+ }finally{globalThis.fetch=originalFetch;console.error=originalError;}
+});

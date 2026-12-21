@@ -69,3 +69,14 @@ test('reports missing Resend configuration and provider failures', async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test('an explicitly submitted incomplete form is reported as Submitted — Partial, not Complete',async()=>{
+ const originalFetch=globalThis.fetch;
+ let message;
+ globalThis.fetch=async(url,options)=>{message=JSON.parse(options.body);return new Response(null,{status:200});};
+ try{
+  await sendGuestEditNotification({RESEND_API_KEY:'test-key',RESEND_FROM_EMAIL:'portal@example.com'},{nbid:'1234',suite:'Tibo',isComplete:false,submitted:true,updatedAt:'2026-12-21',staffUrl:'https://example.com/staff.html'});
+  assert.match(message.text,/Form status: Submitted — Partial/);
+  assert.doesNotMatch(message.text,/medical|dietary|Guest1FullName/i);
+ }finally{globalThis.fetch=originalFetch;}
+});

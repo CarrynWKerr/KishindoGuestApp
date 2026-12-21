@@ -16,7 +16,7 @@
   <meta name="description" content="Kishindo Conservation Reserve — Pre-Arrival Concierge & Guest Experience">
 
   <!-- Stylesheet -->
-  <link rel="stylesheet" href="styles.css?v=20261221-booking-checklist">
+  <link rel="stylesheet" href="styles.css?v=20261221-flexible-submission">
 
   <!-- Supabase client and spreadsheet parser -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -168,7 +168,7 @@
 
           <div style="background:rgba(211,114,51,0.06); border:1px solid rgba(211,114,51,0.22); padding:12px 18px; border-radius:var(--radius-sm); margin-bottom:24px; font-size:12px; line-height:1.5; color:var(--charcoal-dark); display:flex; align-items:center; gap:10px;">
             <span style="font-size:16px;">✏️</span>
-            <span><strong>Editable Anytime:</strong> You are welcome to submit with whatever details you have right now. You can return at any date using your suite PIN to update or add more details.</span>
+            <span><strong>Editable Anytime:</strong> Fields marked * are needed for a complete form, but you may skip any field and submit whatever you know now. Use your suite PIN to return later and complete the remaining information.</span>
           </div>
 
           <!-- ── Section 1: Welcome & Contact ── -->
@@ -730,8 +730,11 @@
           <div id="completionMissingPanel" hidden role="status" aria-live="polite" style="margin:16px 0;padding:16px;border-left:3px solid var(--brand-ochre);background:var(--sand-light);"></div>
           <!-- Form Navigation Bar -->
           <div class="form-nav-bar">
-            <button id="formPrevBtn" class="btn btn-outline" onclick="window.KishindoApp.prevFormStep()">← Back</button>
-            <button id="formNextBtn" class="btn btn-ochre" onclick="window.KishindoApp.nextFormStep()">Continue →</button>
+            <button type="button" id="formPrevBtn" class="btn btn-outline" onclick="window.KishindoApp.prevFormStep()">← Back</button>
+            <div class="form-next-actions">
+              <button type="button" id="formSaveNowBtn" class="btn btn-outline" onclick="window.KishindoApp.submitFormNow()">Save &amp; Submit</button>
+              <button type="button" id="formNextBtn" class="btn btn-ochre" onclick="window.KishindoApp.nextFormStep()">Continue →</button>
+            </div>
           </div>
 
         </div>
@@ -747,15 +750,17 @@
       
       <!-- Thank You Card -->
       <div class="card-white" style="text-align:center; padding: 40px 32px; border-top: 4px solid var(--brand-ochre);">
-        <h2 style="font-family: var(--font-serif); font-size: 38px; font-weight: 400; color: var(--charcoal-black); text-transform:none; margin-bottom: 8px;">
+        <h2 id="guestSubmissionHeading" style="font-family: var(--font-serif); font-size: 38px; font-weight: 400; color: var(--charcoal-black); text-transform:none; margin-bottom: 8px;">
           Your Stay is Being Curated
         </h2>
-        <p class="editorial-italic" style="font-size: 17px; color: var(--charcoal-muted); max-width: 580px; margin: 0 auto 20px;">
+        <p id="guestSubmissionMessage" class="editorial-italic" style="font-size: 17px; color: var(--charcoal-muted); max-width: 580px; margin: 0 auto 20px;">
           Thank you for sharing your preferences with us. Our team has received your information and is preparing your wilderness sanctuary.
         </p>
-        <div class="no-print" style="display:flex; justify-content:center; gap:12px; margin-top:20px;">
+        <p id="guestSubmissionStatus" class="guest-submission-status" role="status" aria-live="polite"></p>
+        <p id="guestSubmissionWarning" class="field-helper" hidden role="alert"></p>
+        <div class="no-print" style="display:flex; flex-wrap:wrap; justify-content:center; gap:12px; margin-top:20px;">
           <button class="btn btn-primary" onclick="window.KishindoApp.printDocument()">🖨 Print / Save as PDF</button>
-          <button class="btn btn-outline" onclick="window.KishindoApp.startGuestForm()">✏ Edit My Answers</button>
+          <button id="guestSubmissionEditBtn" class="btn btn-outline" onclick="window.KishindoApp.startGuestForm()">✏ Edit My Answers</button>
         </div>
       </div>
 
@@ -830,6 +835,6 @@
 
   <!-- Application Logic -->
   <script src="common/completion.js?v=20261221-flight-details"></script>
-  <script src="app.js?v=20261221-booking-checklist"></script>
+  <script src="app.js?v=20261221-flexible-submission"></script>
 </body>
 </html>

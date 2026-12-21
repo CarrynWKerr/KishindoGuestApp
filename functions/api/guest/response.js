@@ -53,6 +53,7 @@ export async function onRequestPost({ request, env }) {
           nbid: session.nbid,
           suite: session.suite,
           isComplete,
+          submitted:data.submitted === true,
           updatedAt: result.updatedAt,
           staffUrl: new URL('/staff.html', request.url).href
         });
@@ -61,9 +62,9 @@ export async function onRequestPost({ request, env }) {
         if (!(error instanceof NotificationDeliveryError)) throw error;
         console.error('[guest-api] saved guest response but could not notify Reservations', error.message);
         return jsonResponse({
-          error: 'Your answers were saved, but Reservations could not be notified. Please retry or contact the lodge.',
-          saved: true, completion
-        }, 502);
+          ok: true, saved: true, updatedAt:result.updatedAt, notificationSent:false, completion,
+          notificationWarning: 'Your answers were saved, but the email notification to Reservations could not be delivered. You can contact the lodge if needed.'
+        });
       }
     } else {
       console.info('[guest-api] saved guest response without email notification; Resend is not configured');
