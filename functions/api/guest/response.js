@@ -7,7 +7,7 @@ import {
   validateGuestResponse,
   saveGuestResponse
 } from '../../_shared/guest.js';
-import { getDocument } from '../../_shared/firestore.js';
+import { createSupabaseAdmin } from '../../_shared/supabase.js';
 import {
   NotificationDeliveryError,
   sendGuestEditNotification
@@ -16,9 +16,16 @@ import {
 export async function onRequestGet({ request, env }) {
   try {
     assertSameOrigin(request);
-    const session = await requireGuestSession(request, env);
-    const document = await getDocument(env, 'responses', `${session.nbid}_${session.suite}`);
-    return jsonResponse({ response: document?.data || null });
+    const supabase = createSupabaseAdmin(env);
+    const session = await requireGuestSession(request, supabase);
+    const { data, error } = await supabase
+      .from('responses')
+      .select('response_data')
+      .eq('nbid', session.nbid)
+      .eq('suite', session.suite)
+      .maybeSingle();
+    if (error) throw error;
+    return jsonResponse({ response: data?.response_data || null });
   } catch (error) {
     return errorResponse(error, 'Guest response read');
   }
@@ -27,10 +34,11 @@ export async function onRequestGet({ request, env }) {
 export async function onRequestPost({ request, env }) {
   try {
     assertSameOrigin(request);
-    const session = await requireGuestSession(request, env);
+    const supabase = createSupabaseAdmin(env);
+    const session = await requireGuestSession(request, supabase);
     const data = await parseJsonRequest(request);
     const response = validateGuestResponse(data);
-    const result = await saveGuestResponse(env, session, response, data.isComplete === true);
+    const result = await saveGuestResponse(supabase, session, response, data.isComplete === true);
     let notificationSent = false;
     if (env.RESEND_API_KEY && env.RESEND_FROM_EMAIL) {
       try {

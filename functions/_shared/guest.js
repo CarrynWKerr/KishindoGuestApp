@@ -1,13 +1,3 @@
-import {
-  beginTransaction,
-  commitWrites,
-  firestoreDocumentName,
-  firestoreWrite,
-  getDocument,
-  writeDocument
-} from './firestore.js';
-
-const PIN_ATTEMPT_LIMIT = 10;
 const PIN_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 const GUEST_SESSION_LIFETIME_MS = 12 * 60 * 60 * 1000;
 const MAX_RESPONSE_BYTES = 500 * 1024;
@@ -32,7 +22,7 @@ export function jsonResponse(data, status = 200) {
 
 export function errorResponse(error, operation) {
   if (error instanceof ApiError) return jsonResponse({ error: error.message }, error.status);
-  console.error(`[guest-api] ${operation} failed`, error);
+  console.error(`[api] ${operation} failed`, error);
   return jsonResponse({ error: 'The guest service is temporarily unavailable.' }, 503);
 }
 
@@ -131,110 +121,60 @@ function randomToken() {
   return btoa(binary).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
 }
 
-export async function consumePinAttempt(request, env) {
+export async function consumePinAttempt(request, supabase) {
   const ipAddress = request.headers.get('CF-Connecting-IP') || 'unknown';
   const attemptId = await sha256Hex(ipAddress);
-  const documentName = firestoreDocumentName('guestPinAttempts', attemptId);
-
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const transaction = await beginTransaction(env);
-    try {
-      const document = await getDocument(env, 'guestPinAttempts', attemptId, transaction);
-      const now = Date.now();
-      const savedState = document?.data || {};
-      const windowStartedAt = Number(savedState.windowStartedAt || 0);
-      const count = now - windowStartedAt < PIN_ATTEMPT_WINDOW_MS
-        ? Number(savedState.count || 0)
-        : 0;
-      if (count >= PIN_ATTEMPT_LIMIT) {
-        throw new ApiError(429, 'Too many PIN attempts. Please wait 15 minutes and try again.');
-      }
-
-      const fields = {
-        count: count + 1,
-        windowStartedAt: count === 0 ? now : windowStartedAt,
-        expiresAt: new Date(now + PIN_ATTEMPT_WINDOW_MS)
-      };
-      const precondition = document
-        ? { updateTime: document.updateTime }
-        : { exists: false };
-      await commitWrites(env, [
-        firestoreWrite(documentName, fields, undefined, precondition)
-      ], transaction);
-      return;
-    } catch (error) {
-      if (error instanceof ApiError) throw error;
-      if (error.status !== 409 || attempt === 3) throw error;
-    }
+  const { data: allowed, error } = await supabase.rpc('consume_guest_pin_attempt', {
+    p_ip_hash: attemptId
+  });
+  if (error) throw error;
+  if (!allowed) {
+    throw new ApiError(429, `Too many PIN attempts. Please wait ${PIN_ATTEMPT_WINDOW_MS / 60000} minutes and try again.`);
   }
 }
 
-export async function createGuestSession(request, env, booking, suite) {
+export async function createGuestSession(supabase, booking, suite) {
   const sessionToken = randomToken();
   const sessionId = await sha256Hex(sessionToken);
   const expiresAt = new Date(Date.now() + GUEST_SESSION_LIFETIME_MS);
-  await writeDocument(env, 'guestSessions', sessionId, {
-    nbid: String(booking.nbid),
-    suite: String(suite.name),
-    expiresAt
+  const { error } = await supabase.rpc('create_guest_session', {
+    p_token_hash: sessionId,
+    p_nbid: String(booking.nbid),
+    p_suite: String(suite.name),
+    p_expires_at: expiresAt.toISOString()
   });
+  if (error) throw error;
   return { sessionToken, expiresAt };
 }
 
-export async function requireGuestSession(request, env) {
+export async function requireGuestSession(request, supabase) {
   const match = /^Bearer ([A-Za-z0-9_-]{40,64})$/.exec(request.headers.get('Authorization') || '');
   if (!match) throw new ApiError(401, 'A valid guest session is required.');
 
   const sessionId = await sha256Hex(match[1]);
-  const document = await getDocument(env, 'guestSessions', sessionId);
-  const expiresAt = document?.data?.expiresAt;
-  const expiresAtMs = expiresAt ? new Date(expiresAt).getTime() : NaN;
-  if (!document || !Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) {
+  const { data: session, error } = await supabase
+    .from('guest_sessions')
+    .select('nbid, suite, expires_at')
+    .eq('token_hash', sessionId)
+    .gt('expires_at', new Date().toISOString())
+    .maybeSingle();
+  if (error) throw error;
+  if (!session) {
     throw new ApiError(401, 'Your guest session has expired. Please enter your PIN again.');
   }
   return {
-    nbid: String(document.data.nbid),
-    suite: String(document.data.suite)
+    nbid: String(session.nbid),
+    suite: String(session.suite)
   };
 }
 
-export async function saveGuestResponse(env, session, response, isComplete) {
-  const updatedAt = new Date().toISOString();
-  const responseDocumentId = `${session.nbid}_${session.suite}`;
-  const responseName = firestoreDocumentName('responses', responseDocumentId);
-  const bookingName = firestoreDocumentName('bookings', session.nbid);
-
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const transaction = await beginTransaction(env);
-    try {
-      const bookingDocument = await getDocument(env, 'bookings', session.nbid, transaction);
-      if (!bookingDocument) throw new ApiError(404, 'This booking is no longer available.');
-      const booking = bookingDocument.data;
-      const suites = booking.suites || [];
-      if (!suites.some(item => item.name === session.suite)) {
-        throw new ApiError(403, 'This suite is no longer assigned to the booking.');
-      }
-
-      const updatedSuites = suites.map(item => item.name === session.suite
-        ? { ...item, status: isComplete ? 'Complete' : 'Partial' }
-        : item);
-      await commitWrites(env, [
-        firestoreWrite(responseName, {
-          ...response,
-          nbid: session.nbid,
-          suite: session.suite,
-          Status: isComplete ? 'Complete' : 'Partial',
-          updatedAt
-        }),
-        firestoreWrite(bookingName, { suites: updatedSuites }, ['suites'], {
-          updateTime: bookingDocument.updateTime
-        })
-      ], transaction);
-      return { updatedAt };
-    } catch (error) {
-      if (error instanceof ApiError) throw error;
-      if (error.status !== 409 || attempt === 3) throw error;
-    }
-  }
-  throw new Error('The guest response could not be saved.');
+export async function saveGuestResponse(supabase, session, response, isComplete) {
+  const { data: updatedAt, error } = await supabase.rpc('save_guest_response', {
+    p_nbid: session.nbid,
+    p_suite: session.suite,
+    p_response: response,
+    p_is_complete: isComplete
+  });
+  if (error) throw error;
+  return { updatedAt };
 }

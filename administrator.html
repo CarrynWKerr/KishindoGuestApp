@@ -18,12 +18,10 @@
   <!-- Stylesheet -->
   <link rel="stylesheet" href="styles.css">
 
-  <!-- Firebase SDK & SheetJS -->
-  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+  <!-- Supabase client & SheetJS -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script src="firebase-config.js"></script>
+  <script src="supabase-config.js"></script>
   <script src="common/SUITE_SPECS.js"></script>
 </head>
 <body>
@@ -86,6 +84,28 @@
 
       <div style="text-align:center; margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--border-light); font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--charcoal-muted);">
         ATTA · Cheetah Metapopulation Initiative · SATSA · Endangered Wildlife Trust
+      </div>
+    </div>
+  </main>
+
+  <main id="staffPasswordRecoveryScreen" class="screen" style="display:none;">
+    <div class="content-wrap" style="max-width: 500px; margin-top: 50px;">
+      <div class="card-white" style="box-shadow: var(--shadow-elevated);">
+        <div class="banner-card" style="text-align: center;">Set a New Password</div>
+        <div class="card-body" style="padding: 32px 36px;">
+          <form onsubmit="event.preventDefault(); window.KishindoApp.updateStaffPassword();">
+            <div class="field-group">
+              <label class="field-label" for="newStaffPassword">New password</label>
+              <input type="password" id="newStaffPassword" autocomplete="new-password" minlength="8" required>
+            </div>
+            <div class="field-group" style="margin-top: 16px;">
+              <label class="field-label" for="confirmStaffPassword">Confirm new password</label>
+              <input type="password" id="confirmStaffPassword" autocomplete="new-password" minlength="8" required>
+            </div>
+            <div id="passwordRecoveryError" class="error-banner" style="margin-top:14px;"></div>
+            <button type="submit" class="btn btn-primary btn-full" style="margin-top: 22px;">Update Password</button>
+          </form>
+        </div>
       </div>
     </div>
   </main>

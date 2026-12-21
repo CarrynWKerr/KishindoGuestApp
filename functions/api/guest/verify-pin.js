@@ -9,7 +9,7 @@ import {
   publicGuestSession,
   findBookingForPin
 } from '../../_shared/guest.js';
-import { listDocuments } from '../../_shared/firestore.js';
+import { createSupabaseAdmin } from '../../_shared/supabase.js';
 
 export async function onRequestPost({ request, env }) {
   try {
@@ -20,17 +20,22 @@ export async function onRequestPost({ request, env }) {
       throw new ApiError(400, 'Enter a PIN in the format 1234-567.');
     }
 
-    await consumePinAttempt(request, env);
-    const bookings = await listDocuments(env, 'bookings');
-    const match = findBookingForPin(bookings.map(document => ({
-      ...document.data,
-      nbid: document.data.nbid ?? document.id
+    const supabase = createSupabaseAdmin(env);
+    await consumePinAttempt(request, supabase);
+    const { data: rows, error } = await supabase
+      .from('bookings')
+      .select('nbid, booking_data')
+      .eq('pin_prefix', pin.slice(0, 4));
+    if (error) throw error;
+    const match = findBookingForPin(rows.map(row => ({
+      ...row.booking_data,
+      nbid: row.booking_data.nbid ?? row.nbid
     })), pin);
     if (!match) {
       throw new ApiError(401, 'Invalid PIN. Check your welcome email or contact Reservations.');
     }
 
-    const session = await createGuestSession(request, env, match.booking, match.suite);
+    const session = await createGuestSession(supabase, match.booking, match.suite);
     return jsonResponse({
       ...publicGuestSession(match.booking, match.suite),
       guestToken: session.sessionToken,

@@ -8,55 +8,48 @@ on:
 
 permissions:
   contents: read
+  deployments: write
 
 jobs:
   deploy-cloudflare:
     name: Deploy Cloudflare Pages
-    needs: deploy-firebase
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Validate Cloudflare deployment settings
+      - name: Validate Supabase deployment settings
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          FIREBASE_WEB_CONFIG_JSON: ${{ secrets.FIREBASE_WEB_CONFIG_JSON }}
-          FIREBASE_WORKER_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_WORKER_SERVICE_ACCOUNT }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$FIREBASE_WEB_CONFIG_JSON" ] || [ -z "$FIREBASE_WORKER_SERVICE_ACCOUNT" ]; then
-            echo "::error::Set CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, FIREBASE_WEB_CONFIG_JSON, and FIREBASE_WORKER_SERVICE_ACCOUNT in repository Actions secrets."
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "::error::Set CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, SUPABASE_URL, SUPABASE_ANON_KEY, and SUPABASE_SERVICE_ROLE_KEY in repository Actions secrets."
             exit 1
           fi
           node <<'NODE'
-          let account;
-          try {
-            account = JSON.parse(process.env.FIREBASE_WORKER_SERVICE_ACCOUNT);
-          } catch {
-            throw new Error('FIREBASE_WORKER_SERVICE_ACCOUNT must contain valid JSON.');
+          const url = process.env.SUPABASE_URL;
+          if (!/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/.test(url)) {
+            throw new Error('SUPABASE_URL must be the HTTPS URL for a Supabase project.');
           }
-          if (!account.client_email || !account.private_key || account.project_id !== 'kishindo-reserve') {
-            throw new Error('FIREBASE_WORKER_SERVICE_ACCOUNT must be a service account for project kishindo-reserve.');
+          if (process.env.SUPABASE_ANON_KEY.includes('YOUR_SUPABASE')) {
+            throw new Error('SUPABASE_ANON_KEY must be configured.');
           }
           NODE
 
-      - name: Configure Firebase client
+      - name: Configure Supabase client
         env:
-          FIREBASE_WEB_CONFIG_JSON: ${{ secrets.FIREBASE_WEB_CONFIG_JSON }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           node <<'NODE'
           const fs = require('node:fs');
-          let config;
-          try {
-            config = JSON.parse(process.env.FIREBASE_WEB_CONFIG_JSON);
-          } catch {
-            throw new Error('FIREBASE_WEB_CONFIG_JSON must contain valid JSON.');
-          }
-          const required = ['apiKey', 'authDomain', 'projectId', 'storageBucket', 'messagingSenderId', 'appId'];
-          if (required.some(key => !config?.[key]) || config.apiKey.includes('REPLACE_WITH') || config.projectId !== 'kishindo-reserve') {
-            throw new Error('FIREBASE_WEB_CONFIG_JSON must be a complete web config for project kishindo-reserve.');
-          }
-          fs.writeFileSync('firebase-config.js', `window.KISHINDO_FIREBASE_CONFIG = ${JSON.stringify(config, null, 2)};\n`);
+          fs.writeFileSync('supabase-config.js', `window.KISHINDO_SUPABASE_CONFIG = ${JSON.stringify({
+            url: process.env.SUPABASE_URL,
+            anonKey: process.env.SUPABASE_ANON_KEY
+          }, null, 2)};\n`);
           NODE
 
       - uses: cloudflare/wrangler-action@v3
@@ -65,74 +58,8 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           preCommands: |
-            printf '%s' "$FIREBASE_WORKER_SERVICE_ACCOUNT" | npx wrangler pages secret put FIREBASE_WORKER_SERVICE_ACCOUNT --project-name=kishindo-guests
+            printf '%s' "$SUPABASE_SERVICE_ROLE_KEY" | npx wrangler pages secret put SUPABASE_SERVICE_ROLE_KEY --project-name=kishindo-guests
           command: pages deploy . --project-name=kishindo-guests
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
         env:
-          FIREBASE_WORKER_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_WORKER_SERVICE_ACCOUNT }}
-
-  deploy-firebase:
-    name: Deploy Firebase Hosting
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Validate Firebase deployment settings
-        env:
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-          FIREBASE_WEB_CONFIG_JSON: ${{ secrets.FIREBASE_WEB_CONFIG_JSON }}
-        run: |
-          if [ -z "$FIREBASE_SERVICE_ACCOUNT" ] || [ -z "$FIREBASE_WEB_CONFIG_JSON" ]; then
-            echo "::error::Set FIREBASE_SERVICE_ACCOUNT and FIREBASE_WEB_CONFIG_JSON in repository Actions secrets."
-            exit 1
-          fi
-
-      - name: Configure Firebase client
-        env:
-          FIREBASE_WEB_CONFIG_JSON: ${{ secrets.FIREBASE_WEB_CONFIG_JSON }}
-        run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          let config;
-          try {
-            config = JSON.parse(process.env.FIREBASE_WEB_CONFIG_JSON);
-          } catch {
-            throw new Error('FIREBASE_WEB_CONFIG_JSON must contain valid JSON.');
-          }
-          const required = ['apiKey', 'authDomain', 'projectId', 'storageBucket', 'messagingSenderId', 'appId'];
-          if (required.some(key => !config?.[key]) || config.apiKey.includes('REPLACE_WITH') || config.projectId !== 'kishindo-reserve') {
-            throw new Error('FIREBASE_WEB_CONFIG_JSON must be a complete web config for project kishindo-reserve.');
-          }
-          fs.writeFileSync('firebase-config.js', `window.KISHINDO_FIREBASE_CONFIG = ${JSON.stringify(config, null, 2)};\n`);
-          NODE
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install Firebase CLI
-        run: npm install --global firebase-tools
-
-      - name: Prepare Firebase service account
-        env:
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-        run: |
-          node <<'NODE'
-          const fs = require('node:fs');
-          const path = `${process.env.RUNNER_TEMP}/firebase-service-account.json`;
-          const account = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
-          if (!account.client_email || !account.private_key || account.project_id !== 'kishindo-reserve') {
-            throw new Error('FIREBASE_SERVICE_ACCOUNT must be a service account for project kishindo-reserve.');
-          }
-          fs.writeFileSync(path, JSON.stringify(account), { mode: 0o600 });
-          NODE
-
-      - name: Deploy locked Firestore rules and indexes
-        env:
-          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-service-account.json
-        run: firebase deploy --only firestore --project kishindo-reserve --non-interactive
-
-      - name: Deploy Firebase Hosting
-        env:
-          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/firebase-service-account.json
-        run: firebase deploy --only hosting --project kishindo-reserve --non-interactive
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}

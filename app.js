@@ -1,6 +1,6 @@
 // ══════════════════════════════════════════════════════════════
 // KISHINDO CONSERVATION RESERVE — APPLICATION ENGINE
-// Multi-step guest experience, Firestore sync & lodge ops
+// Multi-step guest experience, Supabase sync & lodge ops
 // ══════════════════════════════════════════════════════════════
 
 (function() {
@@ -60,13 +60,18 @@
     return `${bookingPart}-${randomPart}`;
   }
 
-  // ── 2. Data Store (Firebase Firestore with LocalStorage Fallback) ──
+  // ── 2. Data Store (Supabase with LocalStorage Fallback) ──
   const DataStore = {
     isLocalDevelopment,
 
-    isFirebaseConfigured() {
-      const cfg = window.KISHINDO_FIREBASE_CONFIG;
-      return cfg && cfg.apiKey && !cfg.apiKey.includes('REPLACE_WITH');
+    isSupabaseConfigured() {
+      const cfg = window.KISHINDO_SUPABASE_CONFIG;
+      const url = typeof cfg?.url === 'string' ? cfg.url.replace(/\/+$/, '') : '';
+      return Boolean(
+        /^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(url)
+        && cfg?.anonKey
+        && !cfg.anonKey.includes('YOUR_SUPABASE')
+      );
     },
 
     init() {
@@ -74,22 +79,25 @@
         this.guestToken = sessionStorage.getItem('kishindo_guest_token');
         this.guestSession = Boolean(this.guestToken);
       }
-      if (this.isFirebaseConfigured()) {
-        if (!window.firebase) {
-          throw new Error('Firebase is configured but its SDK failed to load.');
+      if (this.isSupabaseConfigured()) {
+        if (!window.supabase?.createClient) {
+          throw new Error('Supabase is configured but its SDK failed to load.');
         }
         try {
-          if (!firebase.apps.length) {
-            firebase.initializeApp(window.KISHINDO_FIREBASE_CONFIG);
-          }
-          this.db = firebase.firestore();
-          this.auth = firebase.auth();
-          console.log('[Kishindo] Connected to Firebase Firestore.');
+          this.db = window.supabase.createClient(
+            window.KISHINDO_SUPABASE_CONFIG.url.replace(/\/+$/, ''),
+            window.KISHINDO_SUPABASE_CONFIG.anonKey
+          );
+          this.auth = this.db.auth;
+          console.log('[Kishindo] Connected to Supabase.');
           return;
         } catch (e) {
-          console.error('[Kishindo] Firebase initialization failed:', e);
+          console.error('[Kishindo] Supabase initialization failed:', e);
           throw e;
         }
+      }
+      if (!this.isLocalDevelopment()) {
+        throw new Error('Supabase is not configured for this deployment.');
       }
       this.initLocalDemoData();
     },
@@ -125,26 +133,51 @@
       return result;
     },
 
+    async staffApiRequest(path, { method = 'GET', body } = {}) {
+      const { data: { session }, error: sessionError } = await this.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!session) throw new Error('Your staff session has expired. Please sign in again.');
+
+      const headers = { Authorization: `Bearer ${session.access_token}` };
+      const options = { method, headers };
+      if (body !== undefined) {
+        headers['Content-Type'] = 'application/json';
+        options.body = JSON.stringify(body);
+      }
+      const response = await fetch(path, options);
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(result.error || 'The staff service is temporarily unavailable.');
+      }
+      return result;
+    },
+
     async getBookings() {
       if (this.db) {
-        const snapshot = await this.db.collection('bookings').orderBy('checkIn').get();
-        const list = [];
-        snapshot.forEach(doc => list.push(doc.data()));
-        return list;
+        const { data, error } = await this.db
+          .from('bookings')
+          .select('booking_data')
+          .order('check_in', { ascending: true, nullsFirst: false });
+        if (error) throw error;
+        return data.map(row => row.booking_data);
       }
       if (!this.isLocalDevelopment()) {
-        throw new Error('Bookings are unavailable because Firebase is not configured.');
+        throw new Error('Bookings are unavailable because Supabase is not configured.');
       }
       return JSON.parse(localStorage.getItem('kishindo_bookings') || '[]');
     },
 
     async saveBooking(booking) {
       if (this.db) {
-        await this.db.collection('bookings').doc(String(booking.nbid)).set(booking);
+        const { error } = await this.db.from('bookings').upsert({
+          nbid: String(booking.nbid),
+          booking_data: booking
+        }, { onConflict: 'nbid' });
+        if (error) throw error;
         return booking;
       }
       if (!this.isLocalDevelopment()) {
-        throw new Error('Booking could not be saved because Firebase is not configured.');
+        throw new Error('Booking could not be saved because Supabase is not configured.');
       }
       const all = await this.getBookings();
       const idx = all.findIndex(b => String(b.nbid) === String(booking.nbid));
@@ -157,25 +190,16 @@
       const oldKey = String(oldNbid);
       const newKey = String(updatedBooking.nbid);
 
-      // Migrate responses first so no guest intake data is lost
       if (this.db) {
-        await this.db.collection('bookings').doc(newKey).set(updatedBooking);
-        const snap = await this.db.collection('responses').where('nbid', '==', oldKey).get();
-        const batch = this.db.batch();
-        snap.forEach(doc => {
-          const data = { ...doc.data(), nbid: newKey };
-          const newDocId = `${newKey}_${data.suite}`;
-          batch.set(this.db.collection('responses').doc(newDocId), data);
-          if (doc.id !== newDocId) batch.delete(doc.ref);
+        const { error } = await this.db.rpc('rename_booking_nbid', {
+          p_old_nbid: oldKey,
+          p_booking_data: updatedBooking
         });
-        await batch.commit();
-        if (oldKey !== newKey) {
-          await this.db.collection('bookings').doc(oldKey).delete();
-        }
+        if (error) throw error;
         return updatedBooking;
       }
       if (!this.isLocalDevelopment()) {
-        throw new Error('Booking could not be renamed because Firebase is not configured.');
+        throw new Error('Booking could not be renamed because Supabase is not configured.');
       }
 
       // Migrate localStorage bookings & responses
@@ -203,27 +227,47 @@
         return result.response;
       }
       if (this.db) {
-        const doc = await this.db.collection('responses').doc(key).get();
-        return doc.exists ? doc.data() : null;
+        const { data, error } = await this.db
+          .from('responses')
+          .select('response_data')
+          .eq('nbid', String(nbid))
+          .eq('suite', suite)
+          .maybeSingle();
+        if (error) throw error;
+        return data?.response_data || null;
       }
       if (!this.isLocalDevelopment()) {
-        throw new Error('Guest response is unavailable because Firebase is not configured.');
+        throw new Error('Guest response is unavailable because Supabase is not configured.');
       }
       const store = JSON.parse(localStorage.getItem('kishindo_responses') || '{}');
       return store[key] || null;
     },
 
+    async getAllResponses() {
+      if (this.db) {
+        const { data, error } = await this.db
+          .from('responses')
+          .select('nbid, suite, response_data');
+        if (error) throw error;
+        return Object.fromEntries(data.map(row => [
+          `${row.nbid}_${row.suite}`,
+          row.response_data
+        ]));
+      }
+      if (!this.isLocalDevelopment()) {
+        throw new Error('Responses are unavailable because Supabase is not configured.');
+      }
+      return JSON.parse(localStorage.getItem('kishindo_responses') || '{}');
+    },
+
     async deleteBooking(nbid) {
       if (this.db) {
-        const snap = await this.db.collection('responses').where('nbid', '==', String(nbid)).get();
-        const batch = this.db.batch();
-        snap.forEach(doc => batch.delete(doc.ref));
-        batch.delete(this.db.collection('bookings').doc(String(nbid)));
-        await batch.commit();
+        const { error } = await this.db.from('bookings').delete().eq('nbid', String(nbid));
+        if (error) throw error;
         return;
       }
       if (!this.isLocalDevelopment()) {
-        throw new Error('Booking could not be deleted because Firebase is not configured.');
+        throw new Error('Booking could not be deleted because Supabase is not configured.');
       }
       const bookings = JSON.parse(localStorage.getItem('kishindo_bookings') || '[]');
       localStorage.setItem('kishindo_bookings', JSON.stringify(bookings.filter(b => String(b.nbid) !== String(nbid))));
@@ -234,23 +278,12 @@
 
     async clearAllBookings() {
       if (this.db) {
-        const [bookingSnapshot, responseSnapshot] = await Promise.all([
-          this.db.collection('bookings').get(),
-          this.db.collection('responses').get()
-        ]);
-        const refs = [
-          ...bookingSnapshot.docs.map(doc => doc.ref),
-          ...responseSnapshot.docs.map(doc => doc.ref)
-        ];
-        for (let index = 0; index < refs.length; index += 450) {
-          const batch = this.db.batch();
-          refs.slice(index, index + 450).forEach(ref => batch.delete(ref));
-          await batch.commit();
-        }
+        const { error } = await this.db.rpc('clear_all_bookings');
+        if (error) throw error;
         return;
       }
       if (!this.isLocalDevelopment()) {
-        throw new Error('Bookings could not be cleared because Firebase is not configured.');
+        throw new Error('Bookings could not be cleared because Supabase is not configured.');
       }
       localStorage.setItem('kishindo_bookings', JSON.stringify([]));
       localStorage.setItem('kishindo_responses', JSON.stringify({}));
@@ -283,22 +316,17 @@
         };
       }
       if (this.db) {
-        await this.db.collection('responses').doc(key).set(record);
-        const bookingSnapshot = await this.db.collection('bookings').doc(String(nbid)).get();
-        if (bookingSnapshot.exists) {
-          const booking = bookingSnapshot.data();
-          if (booking.suites) {
-            const suiteRecord = booking.suites.find(item => item.name === suite);
-            if (suiteRecord) {
-              suiteRecord.status = isComplete ? 'Complete' : 'Partial';
-              await this.saveBooking(booking);
-            }
-          }
-        }
-        return record;
+        const { data: updatedAt, error } = await this.db.rpc('save_staff_response', {
+          p_nbid: String(nbid),
+          p_suite: suite,
+          p_response: data,
+          p_is_complete: isComplete
+        });
+        if (error) throw error;
+        return { ...record, updatedAt };
       }
       if (!this.isLocalDevelopment()) {
-        throw new Error('Guest response could not be saved because Firebase is not configured.');
+        throw new Error('Guest response could not be saved because Supabase is not configured.');
       }
       const store = JSON.parse(localStorage.getItem('kishindo_responses') || '{}');
       store[key] = record;
@@ -319,14 +347,12 @@
 
     async getStaffUsers() {
       if (this.db) {
-        const snapshot = await this.db.collection('staff_users').get();
-        const list = [];
-        snapshot.forEach(doc => {
-          const user = doc.data();
-          delete user.password;
-          list.push(user);
-        });
-        return list;
+        const { data, error } = await this.db
+          .from('staff_users')
+          .select('id, email, name, role, created_by, created_at')
+          .order('email');
+        if (error) throw error;
+        return data;
       }
       if (!this.isLocalDevelopment()) return [];
 
@@ -349,11 +375,13 @@
       const { password, ...staffRecord } = user;
       const record = { ...staffRecord, email, updatedAt: new Date().toISOString() };
       if (this.db) {
-        await this.db.collection('staff_users').doc(email).set(record);
-        return record;
+        return this.staffApiRequest('/api/staff/users', {
+          method: 'POST',
+          body: { ...record, password }
+        });
       }
       if (!this.isLocalDevelopment()) {
-        throw new Error('Staff account could not be saved because Firebase is not configured.');
+        throw new Error('Staff account could not be saved because Supabase is not configured.');
       }
       const all = await this.getStaffUsers();
       const idx = all.findIndex(u => u.email.toLowerCase() === email);
@@ -366,11 +394,13 @@
     async deleteStaffUser(email) {
       const normalized = email.toLowerCase();
       if (this.db) {
-        await this.db.collection('staff_users').doc(normalized).delete();
+        await this.staffApiRequest(`/api/staff/users?email=${encodeURIComponent(normalized)}`, {
+          method: 'DELETE'
+        });
         return;
       }
       if (!this.isLocalDevelopment()) {
-        throw new Error('Staff account could not be deleted because Firebase is not configured.');
+        throw new Error('Staff account could not be deleted because Supabase is not configured.');
       }
       const all = await this.getStaffUsers();
       const filtered = all.filter(u => u.email.toLowerCase() !== normalized);
@@ -380,13 +410,13 @@
     async getStaffUser(email) {
       const normalized = email.toLowerCase();
       if (this.db) {
-        const doc = await this.db.collection('staff_users').doc(normalized).get();
-        if (doc.exists) {
-          const user = doc.data();
-          delete user.password;
-          return user;
-        }
-        return null;
+        const { data, error } = await this.db
+          .from('staff_users')
+          .select('id, email, name, role, created_by, created_at')
+          .eq('email', normalized)
+          .maybeSingle();
+        if (error) throw error;
+        return data;
       }
       const all = await this.getStaffUsers();
       return all.find(u => u.email.toLowerCase() === normalized) || null;
@@ -478,7 +508,7 @@
           if (found) break;
         }
       } else {
-        throw new Error('Guest sign-in is unavailable until Firebase is configured.');
+        throw new Error('Guest sign-in is unavailable until Supabase is configured.');
       }
     } catch (error) {
       console.error('[Kishindo] Guest sign-in failed:', error);
@@ -546,7 +576,7 @@
     errorEl.style.display = 'none';
 
     if (!DataStore.isLocalDevelopment()) {
-      showError(errorEl, 'Staff PIN sign-in is disabled. Use your Firebase staff account.');
+      showError(errorEl, 'Staff PIN sign-in is disabled. Use your Supabase staff account.');
       return;
     }
 
@@ -1447,7 +1477,7 @@ https://kishindowild.com/`;
 
   async function downloadJSON() {
     const bookings = await DataStore.getBookings();
-    const responses = JSON.parse(localStorage.getItem('kishindo_responses') || '{}');
+    const responses = await DataStore.getAllResponses();
     const fullBackup = { bookings, responses, exportedAt: new Date().toISOString() };
 
     const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(fullBackup, null, 2));
@@ -1488,7 +1518,7 @@ https://kishindowild.com/`;
 
   // ── 10. DOM Wireup ──
   document.addEventListener('DOMContentLoaded', () => {
-    if (document.getElementById('staffAuthScreen') && !DataStore.isLocalDevelopment() && !DataStore.isFirebaseConfigured()) {
+    if (document.getElementById('staffAuthScreen') && !DataStore.isLocalDevelopment() && !DataStore.isSupabaseConfigured()) {
       window.location.replace('index.html');
       return;
     }
@@ -1497,6 +1527,10 @@ https://kishindowild.com/`;
       DataStore.init();
     } catch (error) {
       DataStore.initializationError = error;
+    }
+    const recoveryParams = new URLSearchParams(window.location.hash.slice(1));
+    if (recoveryParams.get('type') === 'recovery' && document.getElementById('staffPasswordRecoveryScreen')) {
+      showScreen('staffPasswordRecoveryScreen');
     }
 
     // Setup PIN box auto-tabbing
@@ -1880,7 +1914,7 @@ https://kishindowild.com/`;
     const booking = State.staffBookings.find(b => String(b.nbid) === String(nbid));
     if (!booking) return;
 
-    const confirmMsg = `⚠️ PERMANENTLY DELETE Booking NBID ${nbid} — ${booking.contactName}?\n\nThis will remove the booking and all guest responses from Firestore and localStorage. This cannot be undone.`;
+    const confirmMsg = `⚠️ PERMANENTLY DELETE Booking NBID ${nbid} — ${booking.contactName}?\n\nThis will remove the booking and all guest responses from Supabase and localStorage. This cannot be undone.`;
     if (!confirm(confirmMsg)) return;
 
     await DataStore.deleteBooking(nbid);
@@ -3316,23 +3350,6 @@ https://kishindowild.com/`;
         }
       }
 
-      if (DataStore.isFirebaseConfigured() && window.firebase) {
-        let secondaryApp = null;
-        try {
-          secondaryApp = firebase.initializeApp(window.KISHINDO_FIREBASE_CONFIG, "TeamCreation_" + Date.now());
-          await secondaryApp.auth().createUserWithEmailAndPassword(email, password);
-          if (secondaryApp.auth().currentUser && name) {
-            await secondaryApp.auth().currentUser.updateProfile({ displayName: name });
-          }
-        } catch (err) {
-          console.warn("[Kishindo] Firebase user creation note:", err.message);
-        } finally {
-          if (secondaryApp) {
-            try { await secondaryApp.delete(); } catch(e){}
-          }
-        }
-      }
-
       await DataStore.saveStaffUser({
         name,
         email,
@@ -3370,35 +3387,29 @@ https://kishindowild.com/`;
       let role;
       let displayName;
       const localDevelopment = DataStore.isLocalDevelopment();
-      const firebaseAvailable = DataStore.isFirebaseConfigured() && window.firebase;
+      const supabaseAvailable = DataStore.isSupabaseConfigured() && DataStore.auth;
 
-      if (firebaseAvailable) {
+      if (supabaseAvailable) {
         try {
-          const cred = await firebase.auth().signInWithEmailAndPassword(email, pw);
-          const tokenResult = await cred.user.getIdTokenResult();
-          displayName = cred.user.displayName || email;
+          const { data: { user }, error: signInError } = await DataStore.auth.signInWithPassword({
+            email,
+            password: pw
+          });
+          if (signInError) throw signInError;
+          if (!user) throw new Error('Sign-in did not return a user.');
 
           const userRec = await DataStore.getStaffUser(email);
-          role = tokenResult.claims?.role || userRec?.role;
+          role = userRec?.role;
           if (!['admin', 'anchor'].includes(role)) {
-            await firebase.auth().signOut();
+            const { error: signOutError } = await DataStore.auth.signOut();
+            if (signOutError) console.error('[Kishindo] Supabase sign-out failed:', signOutError);
             if (errEl) errEl.textContent = 'This account has not been granted staff access.';
             return;
           }
+          displayName = user.user_metadata?.name || userRec.name || email;
         } catch (e) {
-          if (!localDevelopment) {
-            if (errEl) errEl.textContent = e.message || 'Login failed. Please check your staff credentials.';
-            return;
-          }
-
-          const localUsers = await DataStore.getStaffUsers();
-          const match = localUsers.find(u => u.email.toLowerCase() === email.toLowerCase());
-          if (!match || (match.password && pw !== match.password)) {
-            if (errEl) errEl.textContent = 'Local demo sign-in failed. Check the email and local demo password.';
-            return;
-          }
-          role = match.role;
-          displayName = match.name || email;
+          if (errEl) errEl.textContent = e.message || 'Login failed. Please check your staff credentials.';
+          return;
         }
       } else if (localDevelopment) {
         const localUsers = await DataStore.getStaffUsers();
@@ -3410,7 +3421,7 @@ https://kishindowild.com/`;
         role = match.role;
         displayName = match.name || email;
       } else {
-        if (errEl) errEl.textContent = 'Staff sign-in is unavailable until Firebase Authentication is configured.';
+        if (errEl) errEl.textContent = 'Staff sign-in is unavailable until Supabase Authentication is configured.';
         return;
       }
 
@@ -3445,17 +3456,54 @@ https://kishindowild.com/`;
       const email = prompt("Enter your staff email address to receive a password reset link:", currentVal || "reservations@kishindowild.com");
       if (!email) return;
 
-      if (!DataStore.isFirebaseConfigured() || !window.firebase || !firebase.auth) {
-        alert('Password reset is unavailable until Firebase Authentication is configured.');
+      if (!DataStore.isSupabaseConfigured() || !DataStore.auth) {
+        alert('Password reset is unavailable until Supabase Authentication is configured.');
         return;
       }
 
       try {
-        await firebase.auth().sendPasswordResetEmail(email.trim());
+        const { error } = await DataStore.auth.resetPasswordForEmail(email.trim(), {
+          redirectTo: new URL('/staff.html', window.location.origin).href
+        });
+        if (error) throw error;
         alert(`A password reset link has been dispatched to ${email.trim()}.\nPlease check your inbox and follow the instructions to set your new password.`);
       } catch (err) {
         alert(`Could not send the password reset email: ${err.message}`);
       }
+    },
+
+    async updateStaffPassword() {
+      const password = document.getElementById('newStaffPassword')?.value || '';
+      const confirmation = document.getElementById('confirmStaffPassword')?.value || '';
+      const errorEl = document.getElementById('passwordRecoveryError');
+      if (errorEl) errorEl.textContent = '';
+      if (password.length < 8) {
+        if (errorEl) errorEl.textContent = 'Use a password with at least 8 characters.';
+        return;
+      }
+      if (password !== confirmation) {
+        if (errorEl) errorEl.textContent = 'The passwords do not match.';
+        return;
+      }
+      if (!DataStore.auth) {
+        if (errorEl) errorEl.textContent = 'Password recovery is unavailable because Supabase is not configured.';
+        return;
+      }
+
+      const { error } = await DataStore.auth.updateUser({ password });
+      if (error) {
+        if (errorEl) errorEl.textContent = error.message;
+        return;
+      }
+      const { error: signOutError } = await DataStore.auth.signOut();
+      if (signOutError) {
+        console.error('[Kishindo] Supabase sign-out failed after password update:', signOutError);
+        if (errorEl) errorEl.textContent = 'Password was updated, but sign-out failed. Please close this page and sign in again.';
+        return;
+      }
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+      showScreen('staffAuthScreen');
+      alert('Your password has been updated. Sign in with your new password.');
     },
 
     async submitNewBooking() {
@@ -3552,7 +3600,7 @@ https://kishindowild.com/`;
       await loadStaffDashboard();
       alert(`Booking ${nbid} created with suites: ${suites.map(s => s.name + ' (PIN: ' + s.pin + ')').join(', ')}`);
     },
-    logout() {
+    async logout() {
       State.activeSession = null;
       State.formData = {};
       DataStore.guestSession = false;
@@ -3561,8 +3609,9 @@ https://kishindowild.com/`;
       window.KishindoApp.currentStaffRole = null;
       window.KishindoApp.currentStaffEmail = null;
       window.KishindoApp.currentStaffName = null;
-      if (window.firebase && firebase.auth) {
-        try { firebase.auth().signOut(); } catch(e){}
+      if (DataStore.auth) {
+        const { error } = await DataStore.auth.signOut();
+        if (error) console.error('[Kishindo] Supabase sign-out failed:', error);
       }
       document.querySelectorAll('.pin-box').forEach(b => b.value = '');
       if (document.getElementById('staffAuthScreen')) {

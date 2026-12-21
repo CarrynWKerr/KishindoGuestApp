@@ -9,7 +9,7 @@ Faithfully styled after the official **Kishindo 2026–2027 Rack Rate Card** and
   - **Tibo (Suite 1)** — Wrap-around sun deck, daybed & private lounge.
   - **Ussuri (Suite 2)** — Canyon overhanging balcony, outdoor & indoor shower, daybed lounge.
   - **Zaria (Suite 3)** — Most secluded suite, private rockery, canyon overhang, outdoor & indoor shower.
-- **Database**: Firebase Firestore with staff-only client access. Guest PIN verification and form saves run through Cloudflare Pages Functions; browser storage is only used for localhost development.
+- **Database**: Supabase Postgres and Supabase Auth with staff-only row-level security. Guest PIN verification and form saves run through Cloudflare Pages Functions; browser storage is only used for localhost development.
 - **Exports & Downloads**:
   - **Download CSV**: Instant Excel/CSV export of all bookings and guest submissions.
   - **Download JSON**: Full data backup.
@@ -19,41 +19,50 @@ Faithfully styled after the official **Kishindo 2026–2027 Rack Rate Card** and
 
 ---
 
-## 🚀 Deployment Guide
+## Deployment and Supabase Setup
 
-### Cloudflare Pages
+The original production URL is [https://kishindo-guests.pages.dev](https://kishindo-guests.pages.dev). It currently serves an older Firebase-backed build. The new version keeps this URL and starts with an empty Supabase database; existing Firebase bookings and guest responses are intentionally not imported, and the Firebase project is left untouched. Deployment requires Cloudflare credentials for the account that owns the Pages project.
 
-Cloudflare Pages hosts the frontend and the guest API. Production deployment must use the GitHub Actions workflow so the `functions/` routes are published along with the site; a static drag-and-drop upload does not provide the guest API.
+### Configured Supabase project
 
-1. Sign up / Log in to [Cloudflare](https://pages.cloudflare.com) (free account).
-2. Ensure the Pages project named `kishindo-guests` exists under **Workers & Pages**.
-3. Add the GitHub Actions secrets listed below, then push to `main`. The workflow syncs the Firebase runtime credential to Cloudflare Pages before publishing.
-4. **Done!** Cloudflare provides a free, instant SSL link:
-   👉 `https://kishindo-guests-1kc.pages.dev`
+A separate Supabase project named `kishindo-guests` is configured in `eu-west-1` at `https://umhymzzbmwodqmthmego.supabase.co`. It is separate from `safari-guest`, which was not modified. The initial schema and RLS migration has been applied and recorded in the migration history.
 
-The workflow sets the Cloudflare Pages runtime secret `FIREBASE_WORKER_SERVICE_ACCOUNT` from the matching GitHub Actions secret. Its value must be a service-account JSON for `kishindo-reserve` with only the Firestore data access role needed by the guest API (Cloud Datastore User). Do not use the Firebase deployment service account for this runtime secret.
+Email/password authentication is enabled. The Supabase **Site URL** is `https://kishindo-guests.pages.dev`; the allowed redirects include `https://kishindo-guests.pages.dev/staff.html` and `http://localhost:8000/staff.html`.
 
-Email notifications are optional and currently paused. Guest form saves continue normally when Resend is not configured, and the API response reports `notificationSent: false`. To enable notifications later, verify a domain you control in Resend, create an API key, then add `RESEND_API_KEY` as a Cloudflare Pages secret and set `RESEND_FROM_EMAIL` as a production variable. If configured email delivery fails, the response is retained and the guest is told that Reservations could not be notified.
+Create the first staff user under **Authentication → Users**, then add their admin profile in the SQL Editor:
 
----
+   ```sql
+   insert into public.staff_users (id, email, name, role)
+   select id, lower(email), 'Reservations Admin', 'admin'
+   from auth.users
+   where lower(email) = lower('your-staff-email@example.com');
+   ```
 
-### Firebase project setup
+### Optional import of legacy data
 
-The Firebase project `kishindo-reserve` is already created. Its Firestore database is in the `eur3` Europe multi-region, starts with production-deny rules, and Email/Password Authentication is enabled. The registered web app is **Kishindo Guest Portal**. The project remains on the free Spark plan; the guest API does not use Firebase Functions.
+The initial deployment is empty. If historical Firebase bookings and guest responses are needed later, export and verify them first. With `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` set in a trusted local shell, import a JSON backup using:
 
-Guest sessions are opaque random tokens; only their hashes are stored in Firestore. PIN attempts are rate-limited by hashed client IP, and guest data access is restricted to the booking suite associated with the validated PIN. Firestore client rules remain staff-only. Do not deploy with test-mode Firestore rules; deploy the checked-in rules with the Firebase CLI.
+```bash
+npm run import:supabase-backup -- /path/to/backup.json
+```
 
-### GitHub live deployment
+The importer upserts records and does not clear existing Supabase data. Never commit or share the service-role key. The Firebase project and its data are left untouched.
 
-Every push to `main` deploys Firebase Hosting, Firestore rules/indexes, and publishes the frontend and Pages Functions to Cloudflare Pages. Add repository Actions secrets at **GitHub → KishindoGuestApp → Settings → Secrets and variables → Actions → New repository secret**:
+### GitHub Actions deployment
 
-- `FIREBASE_WEB_CONFIG_JSON`: the web app configuration object from **Firebase Console → Project settings → General → Your apps → Kishindo Guest Portal → SDK setup**.
-- `FIREBASE_SERVICE_ACCOUNT`: a service-account JSON for project `kishindo-reserve` with Firebase deployment permissions. Do not paste this JSON into chat or commit it.
-- `FIREBASE_WORKER_SERVICE_ACCOUNT`: a service-account JSON for project `kishindo-reserve` with the Cloud Datastore User role. The workflow syncs it to the Cloudflare Pages project; do not paste it into chat or commit it.
-- `CLOUDFLARE_API_TOKEN`: a Cloudflare API token with permission to deploy Pages projects.
-- `CLOUDFLARE_ACCOUNT_ID`: the account ID shown in the Cloudflare dashboard for the account that owns `kishindo-guests`.
+Every push to `main` publishes the frontend and Pages Functions to the existing Cloudflare Pages project. The Supabase URL, publishable key, service-role key, and database password are configured as repository Actions secrets. The existing Cloudflare token and account-ID secrets are also present; verify they own the original Pages project before deploying.
 
-The workflow stops with an error if required secrets are missing. Before testing sign-in, add `kishindo-guests-1kc.pages.dev` to **Firebase Console → Authentication → Settings → Authorized domains**. Email notifications are optional; add `RESEND_API_KEY` and `RESEND_FROM_EMAIL` in Cloudflare Pages only when email is enabled.
+The deployment workflow syncs the service-role key to Cloudflare Pages as a secret. Do not expose it in browser code or commit it. The deployment fails explicitly if required secrets are missing. Email notifications remain optional and paused; to enable them later, add `RESEND_API_KEY` as a Cloudflare Pages secret and `RESEND_FROM_EMAIL` as a production variable.
+
+If configuring a different project, add these repository secrets under **GitHub → KishindoGuestApp → Settings → Secrets and variables → Actions**:
+
+- `SUPABASE_URL`: the Supabase project URL (`https://<project-ref>.supabase.co`).
+- `SUPABASE_ANON_KEY`: the Supabase publishable/anon key; this is embedded in the browser config.
+- `SUPABASE_SERVICE_ROLE_KEY`: the Supabase server secret.
+- `CLOUDFLARE_API_TOKEN`: a token authorized to deploy the original Pages project.
+- `CLOUDFLARE_ACCOUNT_ID`: the account ID that owns `kishindo-guests.pages.dev`.
+
+Run the local automated tests with `npm test`. The app uses local demo storage on `localhost` when no Supabase client configuration is present.
 
 ---
 
@@ -62,6 +71,6 @@ The workflow stops with an error if required secrets are missing. Before testing
 - **Guest Access**:
   - Enter the suite PIN supplied by Reservations in `####-###` format (first 4 booking-ID digits, hyphen, and 3 random digits).
 - **Lodge Staff Access**:
-  - Sign in with an account created in Firebase Authentication and assigned an `admin` or `anchor` role.
+  - Sign in with a Supabase Auth account that has an `admin` or `anchor` row in `staff_users`.
   - No shared production password or staff PIN is configured. Local demo sign-in is restricted to localhost.
-  - The first staff account and its `staff_users/{email}` role document must be created by an authorized Firebase project administrator.
+  - The first staff account and role row must be created by a Supabase project administrator.
