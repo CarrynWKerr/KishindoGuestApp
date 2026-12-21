@@ -58,8 +58,27 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           preCommands: |
+            printf '%s' "$SUPABASE_URL" | npx wrangler pages secret put SUPABASE_URL --project-name=kishindo-guests
             printf '%s' "$SUPABASE_SERVICE_ROLE_KEY" | npx wrangler pages secret put SUPABASE_SERVICE_ROLE_KEY --project-name=kishindo-guests
           command: pages deploy . --project-name=kishindo-guests
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
         env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+
+      - name: Verify live guest PIN service connectivity
+        run: |
+          # Use a deliberately non-generated PIN. Do not log response content or any guest details.
+          for attempt in 1 2 3 4 5; do
+            status=$(curl --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' \
+              --request POST 'https://kishindo-guests-1kc.pages.dev/api/guest/verify-pin' \
+              --header 'Content-Type: application/json' --data '{"pin":"0000-000"}' || true)
+            if [ "$status" = '401' ]; then
+              echo 'Guest PIN endpoint reached Supabase and correctly rejected the test PIN.'
+              exit 0
+            fi
+            echo "Guest PIN service returned HTTP $status (attempt $attempt)."
+            sleep 6
+          done
+          echo '::error::The deployed guest PIN service could not be verified.'
+          exit 1

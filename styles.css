@@ -749,6 +749,8 @@ textarea {
 .badge-provisional{ background: #FFF4EC; color: #D37233; border: 1px solid #F5C6A5; }
 .badge-confirmed  { background: #F0F4ED; color: #4C6B38; border: 1px solid #C7D8BE; }
 .badge-ready      { background: #EBF3F5; color: #2D6A78; border: 1px solid #BCD3D9; }
+.badge-paid       { background: #DFEEE0; color: #315C32; border: 1px solid #AFCBAB; }
+.badge-outstanding{ background: #FFF0D6; color: #81551C; border: 1px solid #E8C88A; }
 
 .form-top-nav-bar {
   display: flex;

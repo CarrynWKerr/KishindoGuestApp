@@ -7,13 +7,13 @@ function harness() {
   const storage = new Map();
   const notices = [];
   const doc = { addEventListener() {}, getElementById: () => null };
-  const window = { location: { hostname: 'localhost' } };
+  const window = { location: { hostname: 'localhost', origin: 'https://test.example', pathname: '/admin' } };
   const source = readFileSync(new URL('../app.js', import.meta.url), 'utf8').replace(/\}\)\(\);\s*$/, `
-    window.__test = { detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard };
+    window.__test = { detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview };
     loadStaffDashboard = async () => {};
     closeNightsBridgeModal = () => {};
   })();`);
-  vm.runInNewContext(source, {window, document: doc, console, alert: m => notices.push(m), localStorage: {getItem: k=>storage.get(k), setItem: (k,v)=>storage.set(k,v)}});
+  vm.runInNewContext(source, {window, document: doc, console, URL, alert: m => notices.push(m), localStorage: {getItem: k=>storage.get(k), setItem: (k,v)=>storage.set(k,v)}});
   const h = window.__test;
   const bookings = [], responses = new Map();
   h.DataStore.getBookings = async () => bookings;
@@ -223,4 +223,73 @@ test('dashboard sorts by check-in date first and by numeric NBID for the same da
   ];
   assert.deepEqual(Array.from(h.sortBookingsForDashboard(original), b=>b.nbid),['300','99','100','90','1','2']);
   assert.deepEqual(original.map(b=>b.nbid),['100','90','300','99','1','2']);
+});
+
+test('payment stages distinguish paid, outstanding, deposit paid and legacy labels', () => {
+  const h=harness();
+  const cases = {
+    'Sanctuary Ready (Balance Cleared)':'Fully Paid',
+    'Fully Paid':'Fully Paid',
+    'Paid in Full':'Fully Paid',
+    'Balance Cleared':'Fully Paid',
+    'Full Payment Received':'Fully Paid',
+    'Outstanding Balance':'Outstanding Balance',
+    'Unpaid':'Outstanding Balance',
+    'Partially Paid':'Outstanding Balance',
+    'Not fully paid':'Outstanding Balance',
+    'Balance due':'Outstanding Balance',
+    'Confirmed (Deposit Paid)':'Confirmed',
+    'Awaiting Deposit':'Provisional',
+    'Cancelled':'Cancelled'
+  };
+  for (const [raw,expected] of Object.entries(cases)) assert.equal(h.normalizeBookingStage(raw),expected,raw);
+  assert.equal(h.bookingStageBadge('Sanctuary Ready'),'badge-paid');
+  assert.equal(h.bookingStageBadge('Outstanding Balance'),'badge-outstanding');
+});
+
+test('NightsBridge import never interprets partial/unpaid reservations as fully paid', async () => {
+  const h=harness(), ui=installImportUI(h);
+  const rows=['Fully Paid','Partially Paid','Deposit Paid','Confirmed','Unpaid','Provisional','Cancelled'].map((status,i)=>{
+    const row=[...sample]; row[0]=String(88880000+i); return [...row,status];
+  });
+  h.State.pendingParsedColumns=h.detectNightsBridgeColumns([[...headers,'Booking Status'],...rows]);
+  await h.processNightsBridgeImport();
+  assert.equal(ui.status.dataset.kind,'success');
+  assert.deepEqual(h.bookings.map(b=>b.stage),['Fully Paid','Outstanding Balance','Confirmed','Confirmed','Outstanding Balance','Provisional','Cancelled']);
+});
+
+test('outstanding and paid email templates use separate payment wording and point to the guest portal, not admin', () => {
+  const h=harness(), element={textContent:''};
+  h.doc.getElementById=()=>element;
+  const booking={nbid:'87654321',bookingType:'Direct',contactName:'Test Guest',checkIn:'2027-12-29',checkOut:'2028-01-01',balanceDue:'2027-11-14',nights:3,guestCount:2,suites:[]};
+  h.updateEmailPreview(booking,'outstanding');
+  assert.match(element.textContent,/Account Status: +OUTSTANDING BALANCE/);
+  assert.doesNotMatch(element.textContent,/full payment.*received/i);
+  assert.match(element.textContent,/Guest Portal: https:\/\/test.example\//);
+  assert.doesNotMatch(element.textContent,/test.example\/admin/);
+  h.updateEmailPreview(booking,'paid');
+  assert.match(element.textContent,/Account Status: +FULLY PAID/);
+  assert.doesNotMatch(element.textContent,/SANCTUARY READY/);
+});
+
+test('booking stage options and email dispatcher labels match on every staff page', () => {
+  const expected=['Provisional (Awaiting Deposit)','Confirmed (Deposit Received)','Outstanding Balance','Fully Paid','Cancelled (Noted / Inactive)'];
+  for (const file of ['admin.html','administrator.html','staff.html']) {
+    const html=readFileSync(new URL('../'+file,import.meta.url),'utf8');
+    for (const id of ['nb_stage','eb_stage']) {
+      const section=html.match(new RegExp('<select id="'+id+'">([\\s\\S]*?)</select>'))[1];
+      const labels=Array.from(section.matchAll(/<option value="[^"]+">([^<]+)<\/option>/g),m=>m[1]);
+      assert.deepEqual(labels,expected,file+' '+id);
+    }
+    const emails=Array.from(html.matchAll(/<button[^>]*email-tab-btn[^>]*>([^<]+)<\/button>/g),m=>m[1]);
+    assert.deepEqual(emails,expected,file+' dispatcher');
+  }
+});
+
+test('cancelled email preview does not include a guest invitation or imply a payment refund', () => {
+  const h=harness(), element={textContent:''};
+  h.doc.getElementById=()=>element;
+  h.updateEmailPreview({nbid:'87654321',bookingType:'Direct',contactName:'Test Guest',checkIn:'2027-12-29',checkOut:'2028-01-01',suites:[{name:'Tibo',pin:'8765-123'}]},'cancelled');
+  assert.match(element.textContent,/RESERVATION CANCELLED/);
+  assert.doesNotMatch(element.textContent,/Guest Portal|PIN:|8765-123|fully paid|refund/i);
 });

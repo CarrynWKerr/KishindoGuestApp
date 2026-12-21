@@ -16,7 +16,7 @@
   <meta name="description" content="Kishindo Conservation Reserve — Lodge Anchor Operations & Administration">
 
   <!-- Stylesheet -->
-  <link rel="stylesheet" href="styles.css?v=20261221-import2">
+  <link rel="stylesheet" href="styles.css?v=20261221-payment-login">
 
   <!-- Supabase client & SheetJS -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -177,9 +177,11 @@
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom: 12px; flex-wrap:wrap; gap:8px;">
                 <span style="font-size:11px; font-weight:700; letter-spacing:0.16em; text-transform:uppercase;">Outlook Email Dispatcher</span>
                 <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                  <button class="btn btn-outline btn-sm email-tab-btn active" data-type="provisional" onclick="window.KishindoApp.switchEmailTab('provisional')">1. Provisional (Pre-Deposit)</button>
-                  <button class="btn btn-outline btn-sm email-tab-btn" data-type="confirmed" onclick="window.KishindoApp.switchEmailTab('confirmed')">2. Confirmed (Deposit Paid)</button>
-                  <button class="btn btn-outline btn-sm email-tab-btn" data-type="ready" onclick="window.KishindoApp.switchEmailTab('ready')">3. Sanctuary Ready (Cleared)</button>
+                  <button class="btn btn-outline btn-sm email-tab-btn active" data-type="provisional" onclick="window.KishindoApp.switchEmailTab('provisional')">Provisional (Awaiting Deposit)</button>
+                  <button class="btn btn-outline btn-sm email-tab-btn" data-type="confirmed" onclick="window.KishindoApp.switchEmailTab('confirmed')">Confirmed (Deposit Received)</button>
+                  <button class="btn btn-outline btn-sm email-tab-btn" data-type="outstanding" onclick="window.KishindoApp.switchEmailTab('outstanding')">Outstanding Balance</button>
+                  <button class="btn btn-outline btn-sm email-tab-btn" data-type="paid" onclick="window.KishindoApp.switchEmailTab('paid')">Fully Paid</button>
+                  <button class="btn btn-outline btn-sm email-tab-btn" data-type="cancelled" onclick="window.KishindoApp.switchEmailTab('cancelled')">Cancelled (Noted / Inactive)</button>
                   <button class="btn btn-primary btn-sm" onclick="window.KishindoApp.copyEmailPreview()">✉ Copy Email</button>
                 </div>
               </div>
@@ -273,7 +275,9 @@
             <select id="nb_stage">
               <option value="Provisional">Provisional (Awaiting Deposit)</option>
               <option value="Confirmed">Confirmed (Deposit Received)</option>
-              <option value="Sanctuary Ready">Sanctuary Ready (Balance Cleared)</option>
+              <option value="Outstanding Balance">Outstanding Balance</option>
+              <option value="Fully Paid">Fully Paid</option>
+              <option value="Cancelled">Cancelled (Noted / Inactive)</option>
             </select>
           </div>
         </div>
@@ -445,7 +449,8 @@
             <select id="eb_stage">
               <option value="Provisional">Provisional (Awaiting Deposit)</option>
               <option value="Confirmed">Confirmed (Deposit Received)</option>
-              <option value="Sanctuary Ready">Sanctuary Ready (Balance Cleared)</option>
+              <option value="Outstanding Balance">Outstanding Balance</option>
+              <option value="Fully Paid">Fully Paid</option>
               <option value="Cancelled">Cancelled (Noted / Inactive)</option>
             </select>
           </div>
@@ -766,6 +771,6 @@
   </div>
 
   <!-- Application Engine -->
-  <script src="app.js?v=20261221-import2"></script>
+  <script src="app.js?v=20261221-payment-login"></script>
 </body>
 </html>

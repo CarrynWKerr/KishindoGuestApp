@@ -71,3 +71,44 @@ test('rejects malformed or oversized guest response data', () => {
     response: { field: 'x'.repeat(500 * 1024) }
   }), error => error instanceof ApiError && error.status === 413);
 });
+
+import { onRequestPost as verifyGuestPin } from '../functions/api/guest/verify-pin.js';
+
+test('guest PIN API completes lookup and creates an authenticated suite session', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (input, options) => {
+    const url = new URL(input);
+    calls.push(url.pathname);
+    if (url.pathname === '/rest/v1/rpc/consume_guest_pin_attempt') return Response.json(true);
+    if (url.pathname === '/rest/v1/bookings') {
+      assert.equal(url.searchParams.get('pin_prefix'),'eq.1234');
+      return Response.json([{nbid:'12340001',booking_data:{nbid:'12340001',checkIn:'2027-01-01',checkOut:'2027-01-03',guestCount:2,suites:[{name:'Tibo',pin:'1234-567',guestCount:2,bedConfig:'King Bed'}]}}]);
+    }
+    if (url.pathname === '/rest/v1/rpc/create_guest_session') {
+      const body = JSON.parse(options.body);
+      assert.equal(body.p_nbid,'12340001');
+      assert.equal(body.p_suite,'Tibo');
+      assert.match(body.p_token_hash,/^[0-9a-f]{64}$/);
+      return Response.json(null);
+    }
+    throw new Error('Unexpected API path');
+  };
+  try {
+    const env={SUPABASE_URL:'https://test-project.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'test-service-role-key'};
+    const makeRequest=pin=>new Request('https://test.example/api/guest/verify-pin',{method:'POST',headers:{'Content-Type':'application/json',Origin:'https://test.example','CF-Connecting-IP':'192.0.2.1'},body:JSON.stringify({pin})});
+    const result=await verifyGuestPin({request:makeRequest('1234-567'),env});
+    assert.equal(result.status,200);
+    const data=await result.json();
+    assert.equal(data.nbid,'12340001'); assert.equal(data.suite,'Tibo');
+    assert.match(data.guestToken,/^[A-Za-z0-9_-]{43}$/);
+    assert.deepEqual(calls,['/rest/v1/rpc/consume_guest_pin_attempt','/rest/v1/bookings','/rest/v1/rpc/create_guest_session']);
+    calls.length=0;
+    const invalid=await verifyGuestPin({request:makeRequest('1234-568'),env});
+    assert.equal(invalid.status,401);
+    assert.match((await invalid.json()).error,/Invalid PIN/);
+    assert.deepEqual(calls,['/rest/v1/rpc/consume_guest_pin_attempt','/rest/v1/bookings']);
+  } finally {
+    globalThis.fetch=originalFetch;
+  }
+});

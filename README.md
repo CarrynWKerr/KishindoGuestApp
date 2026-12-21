@@ -52,7 +52,7 @@ The importer upserts records and does not clear existing Supabase data. Never co
 
 Every push to `main` publishes the frontend and Pages Functions to the configured Cloudflare Pages project. The Supabase URL, publishable key, service-role key, and database password are configured as repository Actions secrets. The current Cloudflare token and account-ID secrets publish to `kishindo-guests-1kc.pages.dev`; replace them with credentials for the original Pages project account to move the app to `kishindo-guests.pages.dev`.
 
-The deployment workflow syncs the service-role key to Cloudflare Pages as a secret. Do not expose it in browser code or commit it. The deployment fails explicitly if required secrets are missing. Email notifications remain optional and paused; to enable them later, add `RESEND_API_KEY` as a Cloudflare Pages secret and `RESEND_FROM_EMAIL` as a production variable.
+The deployment workflow syncs both the Supabase URL and service-role key to the Cloudflare Pages server environment. It verifies the live guest PIN endpoint after deployment. Do not expose it in browser code or commit it. The deployment fails explicitly if required secrets are missing. Email notifications remain optional and paused; to enable them later, add `RESEND_API_KEY` as a Cloudflare Pages secret and `RESEND_FROM_EMAIL` as a production variable.
 
 If configuring a different project, add these repository secrets under **GitHub → KishindoGuestApp → Settings → Secrets and variables → Actions**:
 

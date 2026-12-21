@@ -158,15 +158,16 @@
           .order('check_in', { ascending: true, nullsFirst: false })
           .order('nbid', { ascending: true });
         if (error) throw error;
-        return data.map(row => row.booking_data);
+        return data.map(row => ({ ...row.booking_data, stage: normalizeBookingStage(row.booking_data.stage) }));
       }
       if (!this.isLocalDevelopment()) {
         throw new Error('Bookings are unavailable because Supabase is not configured.');
       }
-      return JSON.parse(localStorage.getItem('kishindo_bookings') || '[]');
+      return JSON.parse(localStorage.getItem('kishindo_bookings') || '[]').map(booking => ({ ...booking, stage: normalizeBookingStage(booking.stage) }));
     },
 
     async saveBooking(booking) {
+      booking.stage = normalizeBookingStage(booking.stage);
       if (this.db) {
         const { error } = await this.db.from('bookings').upsert({
           nbid: String(booking.nbid),
@@ -191,7 +192,7 @@
         const batch = bookings.slice(i, i + 40);
         if (this.db) {
           const { error } = await this.db.from('bookings').upsert(
-            batch.map(booking => ({ nbid: String(booking.nbid), booking_data: booking })),
+            batch.map(booking => ({ nbid: String(booking.nbid), booking_data: { ...booking, stage: normalizeBookingStage(booking.stage) } })),
             { onConflict: 'nbid' }
           );
           if (error) throw error;
@@ -203,6 +204,7 @@
     },
 
     async renameBookingNbid(oldNbid, updatedBooking) {
+      updatedBooking.stage = normalizeBookingStage(updatedBooking.stage);
       const oldKey = String(oldNbid);
       const newKey = String(updatedBooking.nbid);
 
@@ -1038,6 +1040,27 @@
   }
 
   // ── 8. Staff Dashboard ──
+  // Payment state is distinct from completion of a guest's information form.
+  function normalizeBookingStage(value) {
+    const status = String(value || "").trim().toLowerCase().replace(/[_-]+/g, " ");
+    if (/cancel/.test(status)) return "Cancelled";
+    if (/provisional|quote|inquiry|enquiry|awaiting deposit|deposit due|pre deposit/.test(status)) return "Provisional";
+    // Check unpaid/partial wording before positive payment keywords.
+    if (/outstanding|balance due|unpaid|unsettled|not (?:fully )?(?:paid|settled|cleared)|part(?:ial(?:ly)?|ly) paid|partial payment|payment due|balance owing|pending payment/.test(status)) return "Outstanding Balance";
+    if (/sanctuary ready|fully paid|paid in full|balance (?:cleared|paid|settled)|fully (?:settled|cleared)|full payment (?:received|cleared)|^paid$|^settled$|^cleared$/.test(status)) return "Fully Paid";
+    if (/deposit (?:paid|received)|confirmed/.test(status)) return "Confirmed";
+    return "Provisional";
+  }
+
+  function bookingStageBadge(stage) {
+    return {
+      "Cancelled": "badge-cancelled",
+      "Confirmed": "badge-confirmed",
+      "Fully Paid": "badge-paid",
+      "Outstanding Balance": "badge-outstanding"
+    }[normalizeBookingStage(stage)] || "badge-provisional";
+  }
+
   function sortBookingsForDashboard(bookings) {
     const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
     return [...bookings].sort((a, b) => {
@@ -1065,8 +1088,8 @@
     }
 
     listEl.innerHTML = bookings.map(b => {
-      const stageClass = b.stage === "Cancelled" ? "badge-cancelled" : b.stage === "Confirmed" ? "badge-confirmed" : b.stage === "Sanctuary Ready" ? "badge-ready" : "badge-provisional";
-      const stageBadge = `<span class="badge-status ${stageClass}" style="margin-right:8px;">${b.stage || "Provisional"}</span>`;
+      const stageClass = bookingStageBadge(b.stage);
+      const stageBadge = `<span class="badge-status ${stageClass}" style="margin-right:8px;">${normalizeBookingStage(b.stage)}</span>`;
       const suiteBadges = (b.suites || []).map(s => {
         const statusClass = s.status === "Complete" ? "badge-complete" : s.status === "Partial" ? "badge-partial" : "badge-pending";
         return `<span class="badge-status ${statusClass}" style="margin-right:6px;">${s.name}: ${s.status}</span>`;
@@ -1138,9 +1161,9 @@
 
     const stageBadgeEl = document.getElementById('detailStageBadge');
     if (stageBadgeEl) {
-      const stageClass = booking.stage === "Cancelled" ? "badge-cancelled" : booking.stage === "Confirmed" ? "badge-confirmed" : booking.stage === "Sanctuary Ready" ? "badge-ready" : "badge-provisional";
+      const stageClass = bookingStageBadge(booking.stage);
       stageBadgeEl.className = `badge-status ${stageClass}`;
-      stageBadgeEl.textContent = booking.stage || 'Provisional';
+      stageBadgeEl.textContent = normalizeBookingStage(booking.stage);
     }
 
     const cancelBtn = document.getElementById('cancelBookingActionBtn');
@@ -1174,8 +1197,16 @@
     const summaryText = buildOperationsSummary(booking, responses);
     document.getElementById('opsSummaryOutput').textContent = summaryText;
 
-    // Render Email text
-    updateEmailPreview(booking, 'provisional');
+    // Select the email template matching the booking stage, without assuming
+    // an unknown/provisional payment state has actually been paid.
+    const emailType = {
+      "Fully Paid": "paid",
+      "Outstanding Balance": "outstanding",
+      "Confirmed": "confirmed",
+      "Cancelled": "cancelled"
+    }[normalizeBookingStage(booking.stage)] || "provisional";
+    document.querySelectorAll('.email-tab-btn').forEach(button => button.classList.toggle('active', button.dataset.type === emailType));
+    updateEmailPreview(booking, emailType);
 
     // Render Detailed Rooming Cards
     renderRoomingDetailCards(booking, responses);
@@ -1259,11 +1290,33 @@
   }
 
   function updateEmailPreview(booking, stage) {
+    if (!['provisional', 'pre', 'confirmed', 'post', 'outstanding', 'paid', 'ready', 'cancelled'].includes(stage)) stage = 'provisional';
     const isAgent = booking.bookingType === 'Agent';
-    const origin = window.location.origin;
-    const path = window.location.pathname.replace(/\/staff\.html.*$/, '/index.html').replace(/\/$/, '/index.html');
-    const hostUrl = origin + path;
+    const hostUrl = new URL('/', window.location.origin).href;
     const recipientName = isAgent ? (booking.agentName || booking.contactName) : booking.contactName;
+    if (stage === 'cancelled') {
+      // Cancellation emails must not invite the guest to complete their form or
+      // imply that payment/refunds have been settled.
+      document.getElementById('emailPreviewOutput').textContent = `Dear ${recipientName},
+
+This is to confirm that ${isAgent ? "your guests' reservation" : "your reservation"} at Kishindo Conservation Reserve has been cancelled.
+
+RESERVATION CANCELLED
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  NBID:               ${booking.nbid}
+  Arrival date:       ${formatDate(booking.checkIn)}
+  Departure date:     ${formatDate(booking.checkOut)}
+
+Please contact Reservations if you have any questions about the cancellation.
+
+Warm wishes,
+
+Carryn
+Reservations | Kishindo Conservation Reserve
+reservations@kishindowild.com | +27 66 290 8424
+https://kishindowild.com/`;
+      return;
+    }
 
     let greeting = '';
     let statusTitle = '';
@@ -1296,14 +1349,25 @@ This reservation will remain provisional until the deposit has been received.`;
   Final Balance Due:  ${formatDate(booking.balanceDue)}  (due 45 days prior to arrival)
 
 Please refer to your proforma invoice for settlement balance and payment details.`;
-    } else { // 'ready' -> Sanctuary Ready
+    } else if (stage === 'outstanding') {
       greeting = isAgent
-        ? `Dear ${recipientName},\n\nWe are delighted to confirm that full balance payment has cleared. All arrangements are in place and we are Sanctuary Ready to welcome your guests to the wild:`
-        : `Dear ${recipientName},\n\nWe are delighted to confirm that full settlement has cleared. Your suite and private wilderness experiences have been curated with utmost care, and we are Sanctuary Ready for your arrival:`;
-      statusTitle = 'SANCTUARY READY — ALL SETTLEMENTS CLEARED';
-      paymentSchedule = `SETTLEMENT STATUS
+        ? `Dear ${recipientName},\n\nThe balance for your guests' reservation at Kishindo Conservation Reserve is still outstanding. Please refer to the payment details below:`
+        : `Dear ${recipientName},\n\nWe look forward to welcoming you to Kishindo Conservation Reserve. Your reservation has an outstanding balance. Please refer to the payment details below:`;
+      statusTitle = 'RESERVATION DETAILS — OUTSTANDING BALANCE';
+      paymentSchedule = `BALANCE SCHEDULE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  Account Status:     FULLY CLEARED & SANCTUARY READY
+  Account Status:     OUTSTANDING BALANCE
+  Final Balance Due:  ${formatDate(booking.balanceDue)}
+
+Please refer to the latest invoice for the amount outstanding and payment instructions.`;
+    } else { // Fully paid
+      greeting = isAgent
+        ? `Dear ${recipientName},\n\nThank you. Full payment for your guests' reservation has been received. We look forward to welcoming them to Kishindo Conservation Reserve:`
+        : `Dear ${recipientName},\n\nThank you. Full payment for your reservation has been received. We look forward to welcoming you to Kishindo Conservation Reserve:`;
+      statusTitle = 'RESERVATION DETAILS — FULLY PAID';
+      paymentSchedule = `PAYMENT STATUS
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  Account Status:     FULLY PAID
   Arrival Date:       ${formatDate(booking.checkIn)} (strictly 14h00)`;
     }
 
@@ -1456,7 +1520,7 @@ https://kishindowild.com/`;
             rows.push([
               b.nbid,
               b.customerNumber || '',
-              b.stage || 'Provisional',
+              normalizeBookingStage(b.stage),
               b.bookingType,
               b.contactName,
               b.contactEmail,
@@ -1495,7 +1559,7 @@ https://kishindowild.com/`;
           rows.push([
             b.nbid,
             b.customerNumber || '',
-            b.stage || 'Provisional',
+            normalizeBookingStage(b.stage),
             b.bookingType,
             b.contactName,
             b.contactEmail,
@@ -1651,7 +1715,7 @@ https://kishindowild.com/`;
       summaryRows.push([
         b.nbid,
         b.customerNumber || "",
-        b.stage || "Provisional",
+        normalizeBookingStage(b.stage),
         b.bookingType,
         b.contactName,
         b.contactEmail,
@@ -1692,7 +1756,7 @@ https://kishindowild.com/`;
           if (name || guestType || (guestIdx === 1 && s.status === "Complete")) {
             gRows.push([
               b.nbid,
-              b.stage || "Provisional",
+              normalizeBookingStage(b.stage),
               s.name,
               s.bedConfig,
               `Guest ${guestIdx}`,
@@ -1743,7 +1807,7 @@ https://kishindowild.com/`;
           if (gName || guestType || (i === 1 && s.status === "Complete")) {
             count++;
             consolidatedRows.push([
-              b.nbid, b.stage || "Provisional", b.bookingType, b.contactName, b.contactEmail,
+              b.nbid, normalizeBookingStage(b.stage), b.bookingType, b.contactName, b.contactEmail,
               b.checkIn, b.checkOut, b.nights, s.name, s.pin, s.bedConfig,
               `Guest ${i}`, guestType || "", gName || "Pending Submission", resp[`Guest${i}DOB`] || "", resp[`Guest${i}Nationality`] || "",
               resp[`Guest${i}VisitedBefore`] || "", resp[`Guest${i}VisitYear`] || "",
@@ -1760,7 +1824,7 @@ https://kishindowild.com/`;
         }
         if (count === 0) {
           consolidatedRows.push([
-            b.nbid, b.stage || "Provisional", b.bookingType, b.contactName, b.contactEmail,
+            b.nbid, normalizeBookingStage(b.stage), b.bookingType, b.contactName, b.contactEmail,
             b.checkIn, b.checkOut, b.nights, s.name, s.pin, s.bedConfig,
             "Guest 1", "", "Pending Submission", "", "", "", "", "None declared", "None declared",
             "", "", "", "", "", "", "", "", s.status, "", "", "", "", "", "", b.lastNight || ""
@@ -1796,7 +1860,7 @@ https://kishindowild.com/`;
     document.getElementById("eb_checkin").value = booking.checkIn || "";
     document.getElementById("eb_checkout").value = booking.checkOut || "";
     document.getElementById("eb_type").value = booking.bookingType || "Agent";
-    document.getElementById("eb_stage").value = booking.stage || "Provisional";
+    document.getElementById("eb_stage").value = normalizeBookingStage(booking.stage);
     document.getElementById("eb_guests").value = booking.guestCount || 2;
     const extrasEl = document.getElementById("eb_extras");
     if (extrasEl) extrasEl.value = booking.extras || "";
@@ -1890,7 +1954,7 @@ https://kishindowild.com/`;
     booking.contactEmail = document.getElementById("eb_email").value.trim();
     booking.checkIn = document.getElementById("eb_checkin").value;
     booking.checkOut = document.getElementById("eb_checkout").value;
-    booking.stage = document.getElementById("eb_stage").value;
+    booking.stage = normalizeBookingStage(document.getElementById("eb_stage").value);
     booking.guestCount = parseInt(document.getElementById("eb_guests").value, 10) || 2;
     const extrasEl = document.getElementById("eb_extras");
     if (extrasEl) booking.extras = extrasEl.value.trim();
@@ -3091,10 +3155,11 @@ Some earlier records may already have been saved. Correct the issue, then retry 
           continue;
         }
 
-        let stage = "Confirmed";
-        if (/cancel/i.test(rawStatus)) stage = "Cancelled";
-        else if (/provisional|quote|inquiry|enquiry/i.test(rawStatus)) stage = "Provisional";
-        else if (/paid|settled|cleared/i.test(rawStatus)) stage = "Sanctuary Ready";
+        // Preserve the previous default for a booking summary with no
+        // recognizable status; never interpret unpaid/deposit paid as fully paid.
+        const recognizedStage = normalizeBookingStage(rawStatus);
+        const stage = recognizedStage === "Provisional" && !/provisional|quote|inquiry|enquiry|awaiting deposit|deposit due|pre.deposit/i.test(rawStatus)
+          ? "Confirmed" : recognizedStage;
 
         const bookingType = agentRaw && !/direct|website/i.test(agentRaw) ? "Agent" : "Direct";
         const pin = generatePin(nbid);
@@ -3680,7 +3745,7 @@ Some earlier records may already have been saved. Correct the issue, then retry 
         bookingType: type,
         agentName,
         agentEmail,
-        stage: stage || 'Provisional',
+        stage: normalizeBookingStage(stage),
         contactName: contact,
         contactEmail: email,
         checkIn,
