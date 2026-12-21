@@ -9,11 +9,11 @@ function harness(options = {}) {
   const doc = { addEventListener() {}, getElementById: () => null };
   const window = { location: { hostname: 'localhost', origin: 'https://test.example', pathname: '/admin' } };
   const source = readFileSync(new URL('../app.js', import.meta.url), 'utf8').replace(/\}\)\(\);\s*$/, `
-    window.__test = { detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview, buildOperationsSummary, renderRoomingDetailCards, buildImportRoster, resetGuestFormFields, fillImportField, fillMissingStay };
+    window.__test = { detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview, buildOperationsSummary, renderRoomingDetailCards, buildImportRoster, resetGuestFormFields, fillImportField, fillMissingStay, generatePin, suitePinInventory, allocateSuitePins, duplicateSuitePinGroups };
     loadStaffDashboard = async () => { State.staffBookings = await DataStore.getBookings(); };
     closeNightsBridgeModal = () => {};
   })();`);
-  vm.runInNewContext(source, {window, document: doc, console, URL, confirm: options.confirm || (()=>false), alert: m => notices.push(m), localStorage: {getItem: k=>storage.get(k), setItem: (k,v)=>storage.set(k,v)}});
+  vm.runInNewContext(source, {window, document: doc, console, URL, crypto: options.crypto || globalThis.crypto, confirm: options.confirm || (()=>false), alert: m => notices.push(m), localStorage: {getItem: k=>storage.get(k), setItem: (k,v)=>storage.set(k,v)}});
   const h = window.__test;
   const bookings = [], responses = new Map();
   h.DataStore.getBookings = async () => bookings;
@@ -608,4 +608,59 @@ test('every admin team form uses the server password minimum and live feedback',
     assert.match(html,/id="teamUserStatus" role="status" aria-live="polite"/);
     assert.match(html,/id="createTeamUserBtn"/);
   }
+});
+
+test('PIN allocator reserves every suite and every booking with the same prefix even if random values repeat', () => {
+  const h=harness({crypto:{getRandomValues(arr){arr[0]=0;return arr;}}});
+  const taken=h.suitePinInventory([{nbid:'12340001',suites:[{name:'Tibo',pin:'1234-100'}]}]);
+  const suites=h.allocateSuitePins('12340002',[{name:'Tibo'},{name:'Ussuri'},{name:'Zaria'},{name:'Guide'}],taken);
+  assert.deepEqual(Array.from(suites,s=>s.pin),['1234-101','1234-102','1234-103','1234-104']);
+  assert.equal(h.generatePin('12340003',taken),'1234-105');
+  assert.equal(h.generatePin('56780001',taken),'5678-100');
+});
+
+test('manual PINs are checked across bookings and within a booking, and explicitly assigned PINs are reserved before random generation',()=>{
+  const h=harness({crypto:{getRandomValues(arr){arr[0]=0;return arr;}}});
+  const inventory=()=>h.suitePinInventory([{nbid:'12340001',suites:[{name:'Tibo',pin:'1234100'}]}]);
+  assert.throws(()=>h.allocateSuitePins('12340002',[{name:'Zaria',pin:'1234-100'}],inventory()),/already assigned/);
+  assert.throws(()=>h.allocateSuitePins('12340002',[{name:'Tibo',pin:'1234-102'},{name:'Ussuri',pin:'1234-102'}],inventory()),/already assigned/);
+  const suites=h.allocateSuitePins('12340002',[{name:'Tibo'},{name:'Ussuri',pin:'1234-101'}],inventory());
+  assert.deepEqual(Array.from(suites,s=>s.pin),['1234-102','1234-101']);
+});
+
+test('fresh NightsBridge reimport creates a distinct PIN for each suite and each NBID sharing a prefix',async()=>{
+  const h=harness({crypto:{getRandomValues(arr){arr[0]=0;return arr;}}});
+  installImportUI(h);
+  const rows=[...['1 Tibo','2 Ussuri','3 Zaria','4 Guide'].map((room,i)=>{const row=[...sample];row[0]='12340001';row[1]=room;row[2]='1';row[4]='Test'+i;row[6]=String(200+i);return row;}),...['1 Tibo','2 Ussuri'].map((room,i)=>{const row=[...sample];row[0]='12340002';row[1]=room;row[2]='1';row[4]='Guest'+i;row[6]=String(300+i);return row;})];
+  h.State.pendingParsedColumns=h.detectNightsBridgeColumns([headers,...rows]);
+  await h.processNightsBridgeImport();
+  const pins=h.bookings.flatMap(b=>b.suites.map(s=>s.pin));
+  assert.equal(pins.length,6);
+  assert.equal(new Set(pins).size,6);
+  assert.equal(h.duplicateSuitePinGroups(h.bookings).length,0);
+  await h.processNightsBridgeImport();
+  assert.deepEqual(h.bookings.flatMap(b=>b.suites.map(s=>s.pin)),pins);
+});
+
+test('complete NightsBridge sheet uploaded in the lower guest field creates reservations after clear with per-suite numbering',async()=>{
+ const h=harness({crypto:{getRandomValues(arr){arr[0]=0;return arr;}}}),ui=installImportUI(h);
+ const rows=['1 Tibo','1 Tibo','2 Ussuri','2 Ussuri'].map((room,i)=>{const r=[...sample];r[0]='12340001';r[1]=room;r[2]=String(i%2+1);r[4]='Example'+i;r[5]='Guest';r[6]=String(901+i);return r;});
+ h.State.pendingGuestParsedColumns=h.detectGuestSheetColumns([headers,...rows]);
+ await h.processNightsBridgeImport();
+ assert.equal(h.bookings.length,1); assert.equal(h.bookings[0].suites.length,2);
+ assert.equal(new Set(h.bookings[0].suites.map(s=>s.pin)).size,2);
+ assert.equal(h.responses.get('12340001_Tibo').Guest1FirstName,'Example0');
+ assert.equal(h.responses.get('12340001_Ussuri').Guest1FirstName,'Example2');
+ assert.equal(h.responses.get('12340001_Ussuri').Guest2FirstName,'Example3');
+ assert.match(ui.status.textContent,/Complete reservation spreadsheet detected/);
+});
+
+test('guest-only spreadsheet with no reservations and no stay dates displays an actionable error instead of no-op success',async()=>{
+ const h=harness(),ui=installImportUI(h);
+ h.State.pendingGuestParsedColumns=h.detectGuestSheetColumns([['NBID','Room','Guest #','Guest Name','Nationality'],['12340001','1 Tibo',1,'Example Guest','Dutch']]);
+ await h.processNightsBridgeImport();
+ assert.equal(h.bookings.length,0);
+ assert.equal(ui.status.dataset.kind,'error');
+ assert.match(ui.status.textContent,/No reservations exist yet/);
+ assert.match(ui.status.textContent,/Arrival Date and Last Night/);
 });

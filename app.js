@@ -52,10 +52,66 @@
     return new RegExp(`^${getBookingPinPrefix(nbid)}-\\d{3}$`).test(String(pin || '').trim());
   }
 
-  function generatePin(nbid) {
-    const bookingPart = getBookingPinPrefix(nbid);
-    const randomPart = String(Math.floor(100 + Math.random() * 900));
-    return `${bookingPart}-${randomPart}`;
+  function normalizedSuitePin(pin) {
+    const digits = String(pin || '').replace(/\D/g, '');
+    return digits.length === 7 ? `${digits.slice(0, 4)}-${digits.slice(4)}` : '';
+  }
+
+  function suitePinInventory(bookings, excludedNbid = null) {
+    const taken = new Set();
+    for (const booking of bookings) {
+      if (excludedNbid !== null && String(booking.nbid) === String(excludedNbid)) continue;
+      for (const suite of booking.suites || []) {
+        const pin = normalizedSuitePin(suite.pin);
+        if (pin) taken.add(pin);
+      }
+    }
+    return taken;
+  }
+
+  function generatePin(nbid, taken) {
+    if (!(taken instanceof Set)) throw new Error('A PIN inventory is required to allocate a suite PIN.');
+    const prefix = getBookingPinPrefix(nbid);
+    // Select only from unused values. 000-099 are reserved; the deployment
+    // smoke test uses a deliberately non-generated PIN.
+    const available = [];
+    for (let suffix = 100; suffix <= 999; suffix++) {
+      const candidate = `${prefix}-${suffix}`;
+      if (!taken.has(candidate)) available.push(candidate);
+    }
+    if (!available.length) throw new Error('All PINs for this booking prefix are in use. Contact Reservations before adding another suite.');
+    const random = crypto.getRandomValues(new Uint32Array(1))[0];
+    const pin = available[random % available.length];
+    taken.add(pin);
+    return pin;
+  }
+
+  function allocateSuitePins(nbid, candidates, taken) {
+    const names = new Set();
+    const result = candidates.map(s => ({...s}));
+    // Reserve explicit and retained PINs first; only then allocate missing
+    // ones, so a generated PIN can never collide with a later manual PIN.
+    for (const suite of result) {
+      if (names.has(suite.name.toLowerCase())) throw new Error('A suite may only be allocated once per booking.');
+      names.add(suite.name.toLowerCase());
+      if (!suite.pin) continue;
+      if (!isValidSuitePin(suite.pin, nbid)) throw new Error(`PIN for ${suite.name} must use ${getBookingPinPrefix(nbid)}-### format.`);
+      if (taken.has(suite.pin)) throw new Error(`PIN for ${suite.name} is already assigned to another suite. Enter a different PIN or leave it blank to generate one.`);
+      taken.add(suite.pin);
+    }
+    for (const suite of result) if (!suite.pin) suite.pin = generatePin(nbid, taken);
+    return result;
+  }
+
+  function duplicateSuitePinGroups(bookings) {
+    const groups = new Map();
+    for (const booking of bookings) for (const suite of booking.suites || []) {
+      const pin = normalizedSuitePin(suite.pin);
+      if (!pin) continue;
+      if (!groups.has(pin)) groups.set(pin, []);
+      groups.get(pin).push({nbid: String(booking.nbid), suite: suite.name});
+    }
+    return [...groups.entries()].filter(([, owners]) => owners.length > 1);
   }
 
   // ── 2. Data Store (Supabase with LocalStorage Fallback) ──
@@ -175,13 +231,15 @@
 
     async getBookings() {
       if (this.db) {
-        const { data, error } = await this.db
-          .from('bookings')
-          .select('booking_data')
-          .order('check_in', { ascending: true, nullsFirst: false })
-          .order('nbid', { ascending: true });
-        if (error) throw error;
-        return data.map(row => ({ ...row.booking_data, stage: normalizeBookingStage(row.booking_data.stage) }));
+        const bookings = [];
+        for (let offset = 0; ; offset += 500) {
+          const { data, error } = await this.db.from('bookings').select('booking_data')
+            .order('nbid', { ascending: true }).range(offset, offset + 499);
+          if (error) throw error;
+          bookings.push(...data.map(row => ({ ...row.booking_data, stage: normalizeBookingStage(row.booking_data.stage) })));
+          if (data.length < 500) break;
+        }
+        return bookings;
       }
       if (!this.isLocalDevelopment()) {
         throw new Error('Bookings are unavailable because Supabase is not configured.');
@@ -647,17 +705,11 @@
         const bookings = await DataStore.getBookings();
         for (const booking of bookings) {
           for (const suite of booking.suites || []) {
-            if (String(suite.pin || '').trim() === pin) {
-              found = {
-                booking,
-                suite: suite.name,
-                bedConfig: suite.bedConfig,
-                nbid: booking.nbid
-              };
-              break;
+            if (normalizedSuitePin(suite.pin) === pin && getBookingPinPrefix(booking.nbid) === pin.slice(0,4)) {
+              if (found) throw new Error('Invalid PIN. Contact Reservations for your suite-specific PIN.');
+              found = { booking, suite:suite.name, bedConfig:suite.bedConfig, nbid:booking.nbid };
             }
           }
-          if (found) break;
         }
       } else {
         throw new Error('Guest sign-in is unavailable until Supabase is configured.');
@@ -1235,6 +1287,12 @@
   async function loadStaffDashboard() {
     const bookings = sortBookingsForDashboard(await DataStore.getBookings());
     State.staffBookings = bookings;
+    const groups = duplicateSuitePinGroups(bookings);
+    const warning = document.getElementById('duplicatePinWarning');
+    if (warning) {
+      warning.hidden = !groups.length;
+      warning.textContent = groups.length ? `${groups.length} duplicate suite PIN group(s) detected. The affected PINs are blocked from guest login. Replace the duplicate PINs before sharing them with guests.` : '';
+    }
     renderBookingsList(bookings);
   }
 
@@ -2089,15 +2147,26 @@ https://kishindowild.com/`;
       }
     }
 
-    for (let idx = 1; idx <= 4; idx++) {
-      const sName = document.getElementById(`eb_suite_${idx}`)?.value;
-      const sPin = document.getElementById(`eb_pin_${idx}`)?.value?.trim() || "";
-      if (!sName || !sPin) continue;
-      const oldSuite = (booking.suites || []).find(s => s.name === sName);
-      if (sPin !== oldSuite?.pin && !isValidSuitePin(sPin, newNbid)) {
-        alert(`PIN for ${sName} must use ${getBookingPinPrefix(newNbid)}-### format.`);
-        return;
+    let newSuites;
+    try {
+      const inventory = await DataStore.getBookings();
+      if (isNbidChanged && inventory.some(b => String(b.nbid) === String(newNbid))) throw new Error('That NBID already exists.');
+      const candidates = [];
+      for (let idx = 1; idx <= 4; idx++) {
+        const sName = document.getElementById(`eb_suite_${idx}`)?.value;
+        if (!sName) continue;
+        const oldSuite = (booking.suites || []).find(s => s.name === sName);
+        const entered = document.getElementById(`eb_pin_${idx}`)?.value?.trim() || '';
+        // Keep a valid existing PIN unless the user clears it or changes the NBID prefix.
+        const pin = entered && entered === oldSuite?.pin && !isValidSuitePin(entered, newNbid) ? '' : entered;
+        const sBed = document.getElementById(`eb_bed_${idx}`)?.value || 'King Bed';
+        candidates.push({name:sName,pin,...(Number(oldSuite?.guestCount)>0 ? {guestCount:Number(oldSuite.guestCount)} : {}),bedConfig:sBed==='— None —'?'King Bed':sBed,status:oldSuite?.status||'Pending'});
       }
+      if (!candidates.length) throw new Error('Please allocate at least one suite.');
+      newSuites = allocateSuitePins(newNbid, candidates, suitePinInventory(inventory, originalNbid));
+    } catch (error) {
+      alert(error.message || 'Unable to allocate unique suite PINs. Please retry.');
+      return;
     }
 
     booking.nbid = newNbid;
@@ -2128,35 +2197,6 @@ https://kishindowild.com/`;
     const coDate = new Date(booking.checkOut);
     booking.nights = Math.max(1, Math.round((coDate - ciDate) / (1000 * 60 * 60 * 24)));
 
-    const newSuites = [];
-    [1, 2, 3, 4].forEach(idx => {
-      const sEl = document.getElementById(`eb_suite_${idx}`);
-      if (!sEl) return;
-      const sName = sEl.value;
-      const sBed = document.getElementById(`eb_bed_${idx}`)?.value || "King Bed";
-      const sPin = document.getElementById(`eb_pin_${idx}`)?.value?.trim() || "";
-      if (sName) {
-        const oldSuite = (booking.suites || []).find(s => s.name === sName);
-        const keepLegacyPin = oldSuite && sPin === oldSuite.pin &&
-          String(newNbid) === String(originalNbid) && /^\d{4}$/.test(sPin);
-        const pin = isValidSuitePin(sPin, newNbid)
-          ? sPin
-          : (isValidSuitePin(oldSuite?.pin, newNbid) ? oldSuite.pin : (keepLegacyPin ? sPin : generatePin(newNbid)));
-        newSuites.push({
-          name: sName,
-          pin,
-          ...(Number(oldSuite?.guestCount) > 0 ? { guestCount: Number(oldSuite.guestCount) } : {}),
-          bedConfig: sBed === "— None —" ? "King Bed" : sBed,
-          status: oldSuite?.status || "Pending"
-        });
-      }
-    });
-
-    if (!newSuites.length) {
-      alert("Please allocate at least one suite.");
-      return;
-    }
-
     const now = new Date().toISOString();
     const actorEmail = window.KishindoApp.currentStaffEmail || "system";
 
@@ -2170,11 +2210,17 @@ https://kishindowild.com/`;
       at: now
     });
 
-    if (isNbidChanged) {
-      await DataStore.renameBookingNbid(originalNbid, booking);
-      State.selectedBookingNBID = newNbid;
-    } else {
-      await DataStore.saveBooking(booking);
+    try {
+      if (isNbidChanged) {
+        await DataStore.renameBookingNbid(originalNbid, booking);
+        State.selectedBookingNBID = newNbid;
+      } else {
+        await DataStore.saveBooking(booking);
+      }
+    } catch (error) {
+      alert(`Booking could not be saved: ${error?.message || 'Database error.'}`);
+      await loadStaffDashboard();
+      return;
     }
 
     await loadStaffDashboard();
@@ -3051,6 +3097,8 @@ https://kishindowild.com/`;
     const actorEmail = window.KishindoApp.currentStaffEmail || "system";
     const now = new Date().toISOString();
     let guestsLinkedCount = 0, unmatchedGuestRows = 0, preservedGuestRows = 0;
+    const skippedReasons = { missingBooking: 0, missingSuite: 0, identity: 0, missingNbid: 0 };
+    const skipped = reason => { unmatchedGuestRows++; skippedReasons[reason]++; };
     const bookingMap = new Map(existingBookings.map(b => [String(b.nbid), b]));
     const resolveSuite = (cols, nbid) => {
       const raw = importCell(cols, roomIdx);
@@ -3065,9 +3113,9 @@ https://kishindowild.com/`;
     for (const cols of dataRows) {
       if (/^(total|grand total|subtotal|count|average|report|printed)/i.test(String(cols[0] ?? "").trim())) continue;
       const nbid = extractNbidFromCell(cols[nbidIdx]);
-      if (!nbid) continue;
+      if (!nbid) { skipped("missingNbid"); continue; }
       const booking = bookingMap.get(String(nbid));
-      if (!booking) { unmatchedGuestRows++; continue; }
+      if (!booking) { skipped("missingBooking"); continue; }
       if (!groups.has(booking)) groups.set(booking, []);
       groups.get(booking).push(cols);
     }
@@ -3096,22 +3144,23 @@ https://kishindowild.com/`;
         const clean = idx => importCell(cols, idx);
         const targetSuite = resolveSuite(cols, booking.nbid);
         const suite = (booking.suites || []).find(s => s.name === targetSuite);
-        if (!suite || roster.conflicts.has(cols)) { unmatchedGuestRows++; continue; }
+        if (!suite) { skipped("missingSuite"); continue; }
+        if (roster.conflicts.has(cols)) { skipped("identity"); continue; }
         const name = extractImportNameParts(cols, parsedGuests);
         const customerNumber = clean(customerNoIdx);
         const previouslyAssignedRooms = existingGuestRooms.get(importNameKey(name.fullName));
-        if (previouslyAssignedRooms?.size && !previouslyAssignedRooms.has(targetSuite)) { unmatchedGuestRows++; continue; }
+        if (previouslyAssignedRooms?.size && !previouslyAssignedRooms.has(targetSuite)) { skipped("identity"); continue; }
         let desiredSlot = roster.slots.get(cols);
         if (!name.fullName && !customerNumber) {
           const explicitLocal = parseInt(clean(parsedGuests.guestNumIdx).replace(/[^0-9]/g, ""),10);
           const roomCount = Number(suite.guestCount);
           if (!(explicitLocal >= 1 && explicitLocal <= 4) || (roomCount > 0 && explicitLocal > roomCount)) {
-            unmatchedGuestRows++; continue;
+            skipped("identity"); continue;
           }
           // An anonymous partial guest sheet must not turn Guest #2 into Guest #1.
           desiredSlot = explicitLocal;
         }
-        if (!desiredSlot) { unmatchedGuestRows++; continue; }
+        if (!desiredSlot) { skipped("identity"); continue; }
         if (!responseCache.has(targetSuite)) {
           const existing = await DataStore.getImportResponse(booking.nbid, targetSuite);
           responseCache.set(targetSuite, existing || { nbid: booking.nbid, suite: targetSuite });
@@ -3121,13 +3170,13 @@ https://kishindowild.com/`;
         const initial = initialFields.get(targetSuite);
         const namedSlot = name.fullName ? [1,2,3,4].find(i => importNameKey(response[`Guest${i}FullName`]) === importNameKey(name.fullName)) : 0;
         const clientSlot = customerNumber ? [1,2,3,4].find(i => String(response[`Guest${i}CustomerNumber`] || "") === customerNumber && (!name.fullName || !response[`Guest${i}FullName`] || importNameKey(response[`Guest${i}FullName`]) === importNameKey(name.fullName))) : 0;
-        if (namedSlot && clientSlot && namedSlot !== clientSlot) { unmatchedGuestRows++; continue; }
+        if (namedSlot && clientSlot && namedSlot !== clientSlot) { skipped("identity"); continue; }
         const slot = namedSlot || clientSlot || desiredSlot;
         const k = field => `Guest${slot}${field}`;
         // An existing person's position is not shifted. A conflicting source row is skipped.
         if (slot < 1 || slot > 4 || (response[k("FullName")] && name.fullName && importNameKey(response[k("FullName")]) !== importNameKey(name.fullName)) ||
           (response[k("CustomerNumber")] && customerNumber && String(response[k("CustomerNumber")]) !== customerNumber) ||
-          [2,3,4].some(i => i <= slot && response[`HasGuest${i}`] === "No")) { unmatchedGuestRows++; continue; }
+          [2,3,4].some(i => i <= slot && response[`HasGuest${i}`] === "No")) { skipped("identity"); continue; }
 
         let rowChanged = false;
         let responseChanged = false;
@@ -3242,7 +3291,7 @@ https://kishindowild.com/`;
       const failed = results.find(result => result.status === "rejected");
       if (failed) throw failed.reason;
     }
-    return { guestsLinkedCount, unmatchedGuestRows, preservedGuestRows };
+    return { guestsLinkedCount, unmatchedGuestRows, preservedGuestRows, skippedReasons };
   }
 
   function setImportStatus(message, kind = "progress") {
@@ -3315,6 +3364,37 @@ Some earlier records may already have been saved. Correct the issue, then retry 
     if (parsedGuest && parsedGuest.nbidIdx < 0) throw new Error("Map the Booking NBID in the linked guest spreadsheet.");
     report("Reading existing reservations…");
     const existingBookings = await DataStore.getImportBookings();
+    let promotedGuestSheet = false;
+    if (!parsedMaster && parsedGuest) {
+      const known = new Map(existingBookings.map(b => [String(b.nbid), b]));
+      const wantsMissingReservation = parsedGuest.dataRows.some(row => {
+        const id = extractNbidFromCell(row[parsedGuest.nbidIdx]);
+        const room = normalizeSuiteName(importCell(row, parsedGuest.roomIdx));
+        const booking = known.get(id);
+        return id && (!booking || (room && !booking.suites?.some(s => s.name === room)));
+      });
+      // A single complete NightsBridge workbook can be uploaded in either
+      // field. Respect its selected guest mappings; only auto-detect stay dates.
+      if (wantsMissingReservation && parsedGuest.rawHeaders?.length) {
+        const masterCandidate = detectNightsBridgeColumns([parsedGuest.rawHeaders, ...parsedGuest.dataRows]);
+        if (masterCandidate) {
+          for (const key of Object.keys(parsedGuest)) {
+            if (key.endsWith('Idx') && key !== 'headerRowIdx' && key in masterCandidate) masterCandidate[key] = parsedGuest[key];
+          }
+          if (masterCandidate.nbidIdx >= 0 && masterCandidate.roomIdx >= 0 &&
+              masterCandidate.dataRows.some(row => resolveImportStay(row, masterCandidate))) {
+            parsedMaster = masterCandidate;
+            parsedGuest = null;
+            promotedGuestSheet = true;
+            report('Full reservation dates detected in the guest spreadsheet. Creating missing bookings and linking guests…');
+          }
+        }
+      }
+      if (!parsedMaster && !existingBookings.length) {
+        throw new Error('No reservations exist yet. Upload a complete Booking Summary with NBID, Room, Arrival Date and Last Night (or Check-Out Date) in the upper field. A guest-only spreadsheet cannot create bookings without stay dates.');
+      }
+    }
+    const usedPins = suitePinInventory(existingBookings);
     const changedBookings = new Map();
     let importedBookingsCount = 0;
     let importedRoomsCount = 0;
@@ -3422,13 +3502,14 @@ Some earlier records may already have been saved. Correct the issue, then retry 
           }
           let suite = existingBooking.suites.find(s => s?.name?.toLowerCase() === suiteName.toLowerCase());
           if (!suite) {
-            suite = { name: suiteName, pin: generatePin(nbid), guestCount: pax, bedConfig: importedBed || "", status: "Pending" };
+            suite = { name: suiteName, pin: generatePin(nbid, usedPins), guestCount: pax, bedConfig: importedBed || "", status: "Pending" };
             existingBooking.suites.push(suite);
             importedRoomsCount++;
             changed = true;
           } else {
             fill(suite, "guestCount", pax);
             fill(suite, "bedConfig", importedBed);
+            if (importBlank(suite.pin)) fill(suite, "pin", generatePin(nbid, usedPins));
             skippedCount++;
           }
           const counts = existingBooking.suites.map(s => Number(s.guestCount));
@@ -3449,7 +3530,7 @@ Some earlier records may already have been saved. Correct the issue, then retry 
           continue;
         }
 
-        const pin = generatePin(nbid);
+        const pin = generatePin(nbid, usedPins);
         const suites = [
           { name: suiteName, pin, guestCount: pax, bedConfig: importedBed || "", status: "Pending" }
         ];
@@ -3506,12 +3587,15 @@ Some earlier records may already have been saved. Correct the issue, then retry 
     let guestsLinkedCount = 0;
     let unmatchedGuestRows = 0;
     let preservedGuestRows = 0;
+    const skippedReasons = {missingBooking:0, missingSuite:0, identity:0, missingNbid:0};
+    const mergeReasons = result => { for (const key of Object.keys(skippedReasons)) skippedReasons[key] += result.skippedReasons?.[key] || 0; };
     if (parsedMaster) {
       report("Linking guest details from booking summary…");
       const result = await applyLinkedGuestSheet({ ...parsedMaster, dataRows: eligibleMasterRows }, existingBookings, (done, total) => report(`Linking booking summary guest rows: ${done} of ${total}…`));
       guestsLinkedCount += result.guestsLinkedCount;
       unmatchedGuestRows += result.unmatchedGuestRows;
       preservedGuestRows += result.preservedGuestRows;
+      mergeReasons(result);
     }
     if (parsedGuest) {
       report("Linking optional guest spreadsheet…");
@@ -3519,12 +3603,14 @@ Some earlier records may already have been saved. Correct the issue, then retry 
       guestsLinkedCount += guestRes.guestsLinkedCount;
       unmatchedGuestRows += guestRes.unmatchedGuestRows;
       preservedGuestRows += guestRes.preservedGuestRows;
+      mergeReasons(guestRes);
     }
 
     report("Refreshing reservations dashboard…");
     await loadStaffDashboard();
 
     const summaryLines = ["NightsBridge Import Complete:"];
+    if (promotedGuestSheet) summaryLines.push("Complete reservation spreadsheet detected in guest upload; missing bookings created.");
     if (parsedMaster) {
       summaryLines.push(`• ${importedBookingsCount} new reservation(s) imported`);
       summaryLines.push(`• ${importedRoomsCount} additional suite(s) allocated to existing reservations`);
@@ -3536,9 +3622,14 @@ Some earlier records may already have been saved. Correct the issue, then retry 
     }
     summaryLines.push(`• ${guestsLinkedCount} guest row(s) had missing fields filled`);
     if (preservedGuestRows) summaryLines.push(`• ${preservedGuestRows} guest row(s) already complete — existing information preserved`);
-    if (unmatchedGuestRows) summaryLines.push(`• ${unmatchedGuestRows} guest row(s) skipped: conflicting or missing booking, suite, or guest identity`);
+    if (skippedReasons.missingBooking) summaryLines.push(`• ${skippedReasons.missingBooking} guest row(s) skipped: NBID has no matching reservation. Import the Booking Summary first.`);
+    if (skippedReasons.missingSuite) summaryLines.push(`• ${skippedReasons.missingSuite} guest row(s) skipped: missing or unmatched suite. Check the Room / Suite mapping.`);
+    if (skippedReasons.identity) summaryLines.push(`• ${skippedReasons.identity} guest row(s) skipped: conflicting or missing guest identity. Check the name and Guest # mappings.`);
+    if (skippedReasons.missingNbid) summaryLines.push(`• ${skippedReasons.missingNbid} guest row(s) skipped: missing NBID. Check the Booking ID mapping.`);
     const noChanges = !importedBookingsCount && !importedRoomsCount && !filledBookingCount && !guestsLinkedCount;
-    if (noChanges) summaryLines[0] = "No missing information was found. Existing records preserved.";
+    if (noChanges) summaryLines[0] = unmatchedGuestRows || invalidStayRows || invalidRoomRows
+      ? "No records imported. Review the specific skipped-row reasons below."
+      : "No missing information was found. Existing records preserved.";
     if (invalidStayRows || invalidRoomRows || unmatchedGuestRows) summaryLines.push("Review the column mappings and skipped rows, then retry if needed.");
     setImportStatus(summaryLines.join("\n"), invalidStayRows || invalidRoomRows || unmatchedGuestRows ? "warning" : "success");
   }
@@ -4072,29 +4163,21 @@ Some earlier records may already have been saved. Correct the issue, then retry 
         return;
       }
 
-      const suites = [];
-      let invalidCustomPin = false;
-      ['1', '2', '3', '4'].forEach(i => {
-        const sEl = document.getElementById(`nb_suite_${i}`);
-        if (!sEl) return;
-        const sName = sEl.value;
-        const sBed = document.getElementById(`nb_bed_${i}`)?.value;
-        const customPin = document.getElementById(`nb_pin_${i}`) ? document.getElementById(`nb_pin_${i}`).value.trim() : '';
-        if (sName) {
-          if (customPin && !isValidSuitePin(customPin, nbid)) {
-            alert(`PIN for ${sName} must use ${getBookingPinPrefix(nbid)}-### format.`);
-            invalidCustomPin = true;
-            return;
-          }
-          const pin = customPin || generatePin(nbid);
-          suites.push({ name: sName, pin, bedConfig: sBed === '— None —' ? 'King Bed' : sBed, status: 'Pending' });
+      let suites;
+      try {
+        const inventory = await DataStore.getBookings();
+        if (inventory.some(b => String(b.nbid) === String(nbid))) throw new Error('This NBID already exists. Edit that reservation instead.');
+        const candidates = [];
+        for (let i = 1; i <= 4; i++) {
+          const sName = document.getElementById(`nb_suite_${i}`)?.value;
+          if (!sName) continue;
+          const sBed = document.getElementById(`nb_bed_${i}`)?.value;
+          candidates.push({ name:sName, pin:document.getElementById(`nb_pin_${i}`)?.value.trim() || '', bedConfig:sBed === '— None —' ? 'King Bed' : sBed, status:'Pending' });
         }
-      });
-
-      if (invalidCustomPin) return;
-
-      if (!suites.length) {
-        alert('Please assign at least one suite.');
+        if (!candidates.length) throw new Error('Please assign at least one suite.');
+        suites = allocateSuitePins(nbid, candidates, suitePinInventory(inventory));
+      } catch (error) {
+        alert(error.message || 'Unable to allocate unique suite PINs. Please retry.');
         return;
       }
 
@@ -4142,7 +4225,8 @@ Some earlier records may already have been saved. Correct the issue, then retry 
         suite.guestCount = guestsPerSuite + (index < extraGuests ? 1 : 0);
       });
 
-      await DataStore.saveBooking(newBooking);
+      try { await DataStore.saveBooking(newBooking); }
+      catch (error) { alert(`Booking could not be saved: ${error?.message || 'Database error.'}`); return; }
       this.closeNewBookingModal();
       await loadStaffDashboard();
       alert(`Booking ${nbid} created with suites: ${suites.map(s => s.name + ' (PIN: ' + s.pin + ')').join(', ')}`);
