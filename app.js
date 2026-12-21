@@ -444,6 +444,37 @@
       return JSON.parse(localStorage.getItem('kishindo_responses') || '{}');
     },
 
+    async getExportSnapshot() {
+      if (!this.db) {
+        if (!this.isLocalDevelopment()) throw new Error('Export is unavailable because the database is not configured.');
+        const bookings = await this.getBookings();
+        const responses = await this.getAllResponses();
+        return {
+          bookings: bookings.map(b => ({nbid: String(b.nbid), booking_data:b, updated_at:b.updatedAt ?? null})),
+          responses: Object.entries(responses).map(([key,r]) => {
+            const nbid = String(r.nbid ?? key.split('_',1)[0]);
+            return {nbid, suite:r.suite ?? key.slice(nbid.length+1), response_data:r, status:r.Status ?? null, updated_at:r.updatedAt ?? null};
+          })
+        };
+      }
+      // Read every page, including database-owned status and update timestamps.
+      // Each table is fetched once, not once per sheet or per guest.
+      const readAll = async (table, columns, order) => {
+        const rows = [];
+        for (let offset = 0; ; offset += 500) {
+          let query = this.db.from(table).select(columns);
+          for (const column of order) query = query.order(column, {ascending:true});
+          const {data,error} = await query.range(offset,offset+499);
+          if (error) throw error;
+          rows.push(...data);
+          if (data.length < 500) return rows;
+        }
+      };
+      const bookings = await readAll('bookings','nbid,pin_prefix,check_in,booking_data,updated_at',['nbid']);
+      const responses = await readAll('responses','nbid,suite,response_data,status,updated_at',['nbid','suite']);
+      return {bookings,responses};
+    },
+
     async deleteBooking(nbid) {
       if (this.db) {
         const { error } = await this.db.from('bookings').delete().eq('nbid', String(nbid));
@@ -1807,18 +1838,192 @@ https://kishindowild.com/`;
     document.body.removeChild(link);
   }
 
-  async function downloadJSON() {
-    const bookings = await DataStore.getBookings();
-    const responses = await DataStore.getAllResponses();
-    const fullBackup = { bookings, responses, exportedAt: new Date().toISOString() };
+  // All exports use the same read-only data snapshot. Known form fields appear
+  // even when every response is blank, and custom/legacy keys are discovered
+  // from the stored records instead of being silently dropped by a fixed list.
+  const EXPORT_BOOKING_KEYS = [
+    'nbid','customerNumber','bookingType','stage','contactName','contactPrefix','contactFirstName','contactSurname','contactEmail',
+    'agentName','agentEmail','checkIn','lastNight','checkOut','nights','guestCount','extras','depositDue','balanceDue','notes',
+    'createdAt','createdBy','importedBy','updatedAt','updatedBy','cancelledAt','cancelledBy','restoredBy','auditLog'
+  ];
+  const EXPORT_SUITE_KEYS = ['name','pin','guestCount','bedConfig','status'];
+  const EXPORT_GUEST_KEYS = ['Prefix','FirstName','Surname','FullName','CustomerNumber','Type','DOB','Nationality','VisitedBefore','VisitYear',
+    'HasDiet','DietaryRequirements','HasMed','MedicalConditions','BedConfig','InsuranceDetails','ArrivalDetails','DepartureDetails'];
+  const EXPORT_FORM_KEYS = ['nbid','suite','Status','updatedAt','CustomerNumber','PrimaryEmail','BookingAgency','CheckInDate','CheckOutDate',
+    'HasGuest2','HasGuest3','HasGuest4','RoomConfiguration','RoomConfigurationDetails','HasDietaryPreferences','HasMedicalConditions',
+    'ReasonsForStay','ReasonsForStayOther','SpecialOccasions','TransportMethod','SelfDriveDeparture','CheckInTime','ArrivalDetails',
+    'DepartureDetails','GuestContactNumbers','EmergencyContactDetails','InsuranceDetails','AdditionalInformation','HowDidYouHear'];
+  const exportKeys = (known, records, exclude = () => false) => [...new Set([
+    ...known, ...records.flatMap(record => Object.keys(record || {})).sort()
+  ])].filter(key => !exclude(key));
+  const exportCells = (keys, record) => keys.map(key => Object.prototype.hasOwnProperty.call(record || {},key) ? record[key] : null);
+  const exportLabels = (prefix, keys) => keys.map(key => prefix + ' / ' + key);
+  const exportPairKey = (nbid,suite) => JSON.stringify([String(nbid),String(suite)]);
 
-    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(fullBackup, null, 2));
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', dataStr);
-    downloadAnchor.setAttribute('download', `Kishindo_Backup_${new Date().toISOString().split('T')[0]}.json`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
+  function exportLastNight(booking) {
+    if (booking.lastNight) return booking.lastNight;
+    const checkout = strictImportDate(booking.checkOut);
+    return checkout ? new Date(Date.parse(checkout+'T00:00:00Z')-86400000).toISOString().slice(0,10) : null;
+  }
+
+  function buildFullExport(snapshot) {
+    const rawBookings = snapshot.bookings || [];
+    const rawResponses = snapshot.responses || [];
+    const rawBookingById = new Map(rawBookings.map(row => [String(row.nbid),row]));
+    const bookings = sortBookingsForDashboard(rawBookings.map(row => ({...row.booking_data,nbid:String(row.nbid)})));
+    const responsesByPair = new Map(rawResponses.map(row => [exportPairKey(row.nbid,row.suite),row]));
+    const records = [];
+    const allocated = new Set();
+    for (const booking of bookings) for (const suite of booking.suites || []) {
+      const key = exportPairKey(booking.nbid,suite.name);
+      allocated.add(key);
+      records.push({booking,suite,responseRow:responsesByPair.get(key),allocated:true});
+    }
+    // Preserve old response records even if the suite was later removed.
+    for (const row of rawResponses) if (!allocated.has(exportPairKey(row.nbid,row.suite))) {
+      const booking = bookings.find(b => String(b.nbid) === String(row.nbid)) || {nbid:String(row.nbid)};
+      records.push({booking,suite:{name:row.suite},responseRow:row,allocated:false});
+    }
+    const bookingKeys = exportKeys(EXPORT_BOOKING_KEYS,bookings,key=>key==='suites');
+    const suiteKeys = exportKeys(EXPORT_SUITE_KEYS,records.map(r=>r.suite));
+    const formRecords = rawResponses.map(row=>row.response_data || {});
+    const numberedKeys = [1,2,3,4].flatMap(i=>EXPORT_GUEST_KEYS.map(key=>`Guest${i}${key}`));
+    const formKeys = exportKeys([...EXPORT_FORM_KEYS,...numberedKeys],formRecords);
+    const isGuestKey = key => /^Guest[1-4][A-Za-z]/.test(key);
+    const sharedKeys = formKeys.filter(key=>!isGuestKey(key));
+    const guestKeys = [...new Set([...EXPORT_GUEST_KEYS,...formKeys.filter(isGuestKey).map(key=>key.replace(/^Guest[1-4]/,''))])];
+    const bookingColumns = ['NBID','Booking Stage','Check-In Date','Last Night','Check-Out Date','Guest Count','Allocated Suites','Suite PINs',
+      'Database PIN Prefix','Database Check-In','Database Booking Updated At',...exportLabels('Booking',bookingKeys)];
+    const bookingRows = bookings.map(booking=>{
+      const db = rawBookingById.get(String(booking.nbid)) || {};
+      return [String(booking.nbid),normalizeBookingStage(booking.stage),booking.checkIn??null,exportLastNight(booking),booking.checkOut??null,booking.guestCount??null,
+        (booking.suites||[]).map(s=>s.name),(booking.suites||[]).map(s=>({suite:s.name,pin:s.pin??null})),
+        db.pin_prefix??null,db.check_in??null,db.updated_at??null,...exportCells(bookingKeys,booking)];
+    });
+    const commonColumns = ['NBID','Booking Stage','Suite Name','Suite PIN','Suite Allocated','Suite Form Status','Stored Response Status','Response Updated At',
+      'Check-In Date','Last Night','Check-Out Date','Allocated Guest Count'];
+    const commonRow = ({booking,suite,responseRow,allocated}) => [
+      String(booking.nbid),normalizeBookingStage(booking.stage),suite.name,suite.pin??null,allocated,suite.status??null,
+      responseRow?.status??null,responseRow?.updated_at??null,booking.checkIn??null,exportLastNight(booking),booking.checkOut??null,suite.guestCount??null
+    ];
+    const suiteColumns = [...commonColumns,...exportLabels('Booking',bookingKeys),...exportLabels('Suite',suiteKeys),...exportLabels('Form',formKeys)];
+    const suiteRows = records.map(record=>[
+      ...commonRow(record),...exportCells(bookingKeys,record.booking),...exportCells(suiteKeys,record.suite),...exportCells(formKeys,record.responseRow?.response_data || {})
+    ]);
+    const guestColumns = [...commonColumns,'Guest Number','Guest Prefix','Guest First Name','Guest Surname','Guest Full Name','Guest Type','Nationality','Date of Birth','Guest Slot Has Saved Data','Primary Email','Bed Configuration',
+      'Dietary Requirements','Medical / Allergy Information','Arrival Information','Departure Information','Insurance Information','Other Specific Interests',
+      ...exportLabels('Booking',bookingKeys),...exportLabels('Suite',suiteKeys),...exportLabels('Guest',guestKeys),...exportLabels('Form',sharedKeys)];
+    const guestRows = [];
+    const individual = [[],[],[],[]];
+    for (const record of records) {
+      const {booking,suite,responseRow,allocated:roomAllocated}=record;
+      const form = responseRow?.response_data || {};
+      const expected = roomAllocated ? getSuiteGuestCount(booking,suite.name) : 0;
+      for (let i=1;i<=4;i++) {
+        const guest = Object.fromEntries(guestKeys.filter(key=>Object.prototype.hasOwnProperty.call(form,`Guest${i}${key}`)).map(key=>[key,form[`Guest${i}${key}`]]));
+        const hasSavedData = Object.values(guest).some(v=>v!==null && v!==undefined && v!=='');
+        if (i>expected && !hasSavedData && form[`HasGuest${i}`]!=='Yes' && !(i===1 && responseRow)) continue;
+        const name = namePartsForResponse(form,i);
+        const row = [
+          ...commonRow(record),i,name.prefix||null,name.firstName||null,name.surname||null,guest.FullName??null,guest.Type??null,guest.Nationality??null,guest.DOB??null,hasSavedData,form.PrimaryEmail??null,form.RoomConfiguration??suite.bedConfig??null,
+          guest.DietaryRequirements??(guest.HasDiet==='No'?'None declared':null),guest.MedicalConditions??(guest.HasMed==='No'?'None declared':null),
+          travelInformation(form,'arrival',i)||null,travelInformation(form,'departure',i)||null,guest.InsuranceDetails??form.InsuranceDetails??null,form.ReasonsForStayOther??null,
+          ...exportCells(bookingKeys,booking),...exportCells(suiteKeys,suite),...exportCells(guestKeys,guest),...exportCells(sharedKeys,form)
+        ];
+        guestRows.push(row);individual[i-1].push(row);
+      }
+    }
+    const tables = [
+      {name:'Reservations Overview',columns:bookingColumns,rows:bookingRows},
+      {name:'Suites & All Form Fields',columns:suiteColumns,rows:suiteRows},
+      {name:'Consolidated Register',columns:guestColumns,rows:guestRows},
+      ...individual.map((rows,index)=>({name:`Guest ${index+1}`,columns:guestColumns,rows}))
+    ];
+    // Keep the established backup format for the existing restore script.
+    const backup = {
+      bookings:rawBookings.map(row=>row.booking_data),
+      responses:Object.fromEntries(rawResponses.map(row=>[`${row.nbid}_${row.suite}`,{
+        ...row.response_data,nbid:row.response_data?.nbid??String(row.nbid),suite:row.response_data?.suite??row.suite,
+        Status:row.response_data?.Status??row.status,updatedAt:row.response_data?.updatedAt??row.updated_at
+      }])),
+      exportedAt:new Date().toISOString(),
+      tables
+    };
+    return {backup,tables};
+  }
+
+  function exportStatus(message, error = false) {
+    const status = document.getElementById('exportStatus');
+    if (status) {
+      status.hidden = !message;
+      status.textContent = message;
+      status.style.color = error ? 'var(--error-rust)' : 'var(--charcoal-dark)';
+    }
+  }
+
+  async function runFullExport(format) {
+    if (State.exportInProgress) return;
+    State.exportInProgress = true;
+    const buttons = ['exportExcelBtn','exportJsonBtn'].map(id=>document.getElementById(id)).filter(Boolean);
+    for (const button of buttons) button.disabled = true;
+    exportStatus('Reading all booking, suite and guest fields…');
+    try {
+      if (State.clearInProgress || State.importInProgress) throw new Error('Wait for the current booking operation to finish, then export.');
+      const snapshot = await DataStore.getExportSnapshot();
+      const {backup,tables} = buildFullExport(snapshot);
+      const date = new Date().toISOString().slice(0,10);
+      if (format === 'json') {
+        const blob = new Blob([JSON.stringify(backup,null,2)],{type:'application/json;charset=utf-8'});
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        try {
+          anchor.href=url;anchor.download=`Kishindo_Backup_${date}.json`;
+          document.body.appendChild(anchor);anchor.click();
+        } finally {anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+      } else {
+        if (typeof XLSX === 'undefined') throw new Error('The Excel export library did not load. Refresh this page or use Export JSON instead.');
+        const wb = createFullExportWorkbook(tables,XLSX);
+        XLSX.writeFile(wb,`Kishindo_Guest_Database_${date}.xlsx`);
+      }
+      exportStatus(`${format==='json'?'JSON':'Excel'} export prepared: ${snapshot.bookings.length} reservation(s), ${snapshot.responses.length} guest form record(s).`);
+    } catch (error) {
+      exportStatus(`Export failed: ${error?.message || 'Database or download error.'}`,true);
+      alert(`Export failed: ${error?.message || 'Database or download error.'}`);
+    } finally {
+      State.exportInProgress=false;
+      for (const button of buttons) button.disabled=false;
+    }
+  }
+
+  async function downloadJSON() { return runFullExport('json'); }
+
+  function createFullExportWorkbook(tables, xlsx) {
+    const wb = xlsx.utils.book_new();
+    const longValues = [['Sheet','Excel Row','Field','Part','Full Value (Part)']];
+    for (const table of tables) {
+      const rows = table.rows.map((row,rowIdx)=>row.map((value,colIdx)=>{
+        if (value===null || value===undefined) return '';
+        if (typeof value==='object') value=JSON.stringify(value);
+        // Excel limits one cell to 32,767 characters. Store all parts in a
+        // separate sheet rather than dropping or truncating long notes/JSON.
+        if (typeof value==='string' && value.length>30000) {
+          for (let offset=0;offset<value.length;offset+=30000) longValues.push([table.name,rowIdx+2,table.columns[colIdx],Math.floor(offset/30000)+1,value.slice(offset,offset+30000)]);
+          return '[See Long Values sheet]';
+        }
+        return value;
+      }));
+      const sheet = xlsx.utils.aoa_to_sheet([table.columns,...rows]);
+      if (sheet['!ref']) sheet['!autofilter']={ref:sheet['!ref']};
+      sheet['!cols']=table.columns.map(label=>({wch:Math.max(14,Math.min(34,label.length+2))}));
+      xlsx.utils.book_append_sheet(wb,sheet,table.name);
+    }
+    if (longValues.length>1) {
+      const sheet=xlsx.utils.aoa_to_sheet(longValues);
+      sheet['!cols']=[{wch:30},{wch:12},{wch:35},{wch:10},{wch:70}];
+      if(sheet['!ref'])sheet['!autofilter']={ref:sheet['!ref']};
+      xlsx.utils.book_append_sheet(wb,sheet,'Long Values');
+    }
+    return wb;
   }
 
   function printDocument() {
@@ -1914,148 +2119,7 @@ https://kishindowild.com/`;
   // Export to global scope
 
   // ── Multi-Sheet Excel Workbook Export (SheetJS) ──
-  async function downloadMultiSheetExcel() {
-    const bookings = await DataStore.getBookings();
-
-    if (typeof XLSX === "undefined") {
-      alert("Opening spreadsheet export...");
-      return downloadCSV();
-    }
-
-    const wb = XLSX.utils.book_new();
-
-    // 1. Sheet: Reservations Overview
-    const summaryRows = [
-      ["NBID", "Customer Number", "Booking Stage", "Booking Type", "Lead Contact Name", "Contact Email", "Check-In Date", "Check-Out Date", "Nights", "Total Pax", "Suites Allocated", "Suite PINs", "Deposit Due", "Balance Due", "Created / Imported By", "Last Updated By", "Notes"]
-    ];
-    bookings.forEach(b => {
-      summaryRows.push([
-        b.nbid,
-        b.customerNumber || "",
-        normalizeBookingStage(b.stage),
-        b.bookingType,
-        b.contactName,
-        b.contactEmail,
-        b.checkIn,
-        b.checkOut,
-        b.nights,
-        b.guestCount,
-        (b.suites || []).map(s => s.name).join(", "),
-        (b.suites || []).map(s => `${s.name}: ${s.pin}`).join(", "),
-        b.depositDue || "",
-        b.balanceDue || "",
-        b.importedBy || b.createdBy || "",
-        b.updatedBy || "",
-        b.notes || ""
-      ]);
-    });
-    const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
-    XLSX.utils.book_append_sheet(wb, wsSummary, "Reservations Overview");
-
-    // Headers for guest sheets
-    const guestHeaders = [
-      "NBID", "Booking Stage", "Suite Name", "Bed Configuration", "Guest Designation", "Guest Type", "Full Name",
-      "Date of Birth", "Nationality", "Visited Before", "Previous Visit Year",
-      "Dietary Requirements", "Medical Conditions / Allergies",
-      "Check-In Date", "Check-Out Date", "Nights", "Lead Contact", "Guest Contact Numbers",
-      "Emergency Contact", "Special Occasions", "Form Status",
-      "Guest Prefix", "Guest First Name", "Guest Surname", "Arrival Information", "Departure Information", "Insurance Information", "Last Night", "Other specific interests"
-    ];
-
-    // 2. Sheets: Guest 1, Guest 2, Guest 3, Guest 4
-    for (let guestIdx = 1; guestIdx <= 4; guestIdx++) {
-      const gRows = [guestHeaders];
-      for (const b of bookings) {
-        for (const s of (b.suites || [])) {
-          const resp = await DataStore.getResponse(b.nbid, s.name) || {};
-          const name = resp[`Guest${guestIdx}FullName`];
-          const guestType = resp[`Guest${guestIdx}Type`];
-          if (name || guestType || (guestIdx === 1 && s.status === "Complete")) {
-            gRows.push([
-              b.nbid,
-              normalizeBookingStage(b.stage),
-              s.name,
-              s.bedConfig,
-              `Guest ${guestIdx}`,
-              guestType || "",
-              name || "Pending Submission",
-              resp[`Guest${guestIdx}DOB`] || "",
-              resp[`Guest${guestIdx}Nationality`] || "",
-              resp[`Guest${guestIdx}VisitedBefore`] || "",
-              resp[`Guest${guestIdx}VisitYear`] || "",
-              resp.HasDietaryPreferences === "Yes" ? (resp[`Guest${guestIdx}DietaryRequirements`] || "None") : "None declared",
-              resp.HasMedicalConditions === "Yes" ? (resp[`Guest${guestIdx}MedicalConditions`] || "None") : "None declared",
-              b.checkIn,
-              b.checkOut,
-              b.nights,
-              b.contactName,
-              resp.GuestContactNumbers || "",
-              resp.EmergencyContactDetails || "",
-              resp.SpecialOccasions || "",
-              resp.Status || s.status, ...Object.values(namePartsForResponse(resp, guestIdx)), travelInformation(resp, "arrival", guestIdx), travelInformation(resp, "departure", guestIdx), resp[`Guest${guestIdx}InsuranceDetails`] || resp.InsuranceDetails || "", b.lastNight || "", resp.ReasonsForStayOther || ""
-            ]);
-          }
-        }
-      }
-      const wsGuest = XLSX.utils.aoa_to_sheet(gRows);
-      XLSX.utils.book_append_sheet(wb, wsGuest, `Guest ${guestIdx}`);
-    }
-
-    // 3. Sheet: Consolidated Register (Stacked Rows with Replicated Data)
-    const consolidatedRows = [
-      [
-        "NBID", "Booking Stage", "Booking Type", "Lead Contact Name", "Contact Email",
-        "Check-In Date", "Check-Out Date", "Nights", "Suite Name", "Suite PIN", "Bed Setup",
-        "Guest Number", "Guest Type", "Guest Full Name", "Guest DOB", "Guest Nationality",
-        "Visited Before", "Visit Year", "Dietary Requirements", "Medical Conditions / Allergies",
-        "Reasons For Stay", "Special Occasions", "Transport Method", "Check-In Time",
-        "Guest Contact Numbers", "Emergency Contact", "Travel Insurance", "Additional Notes", "Form Status",
-        "Guest Prefix", "Guest First Name", "Guest Surname", "Arrival Information", "Departure Information", "Guest Insurance Information", "Last Night", "Other specific interests"
-      ]
-    ];
-
-    for (const b of bookings) {
-      for (const s of (b.suites || [])) {
-        const resp = await DataStore.getResponse(b.nbid, s.name) || {};
-        let count = 0;
-        for (let i = 1; i <= 4; i++) {
-          const gName = resp[`Guest${i}FullName`];
-          const guestType = resp[`Guest${i}Type`];
-          if (gName || guestType || (i === 1 && s.status === "Complete")) {
-            count++;
-            consolidatedRows.push([
-              b.nbid, normalizeBookingStage(b.stage), b.bookingType, b.contactName, b.contactEmail,
-              b.checkIn, b.checkOut, b.nights, s.name, s.pin, s.bedConfig,
-              `Guest ${i}`, guestType || "", gName || "Pending Submission", resp[`Guest${i}DOB`] || "", resp[`Guest${i}Nationality`] || "",
-              resp[`Guest${i}VisitedBefore`] || "", resp[`Guest${i}VisitYear`] || "",
-              resp.HasDietaryPreferences === "Yes" ? (resp[`Guest${i}DietaryRequirements`] || "None") : "None declared",
-              resp.HasMedicalConditions === "Yes" ? (resp[`Guest${i}MedicalConditions`] || "None") : "None declared",
-              Array.isArray(resp.ReasonsForStay) ? resp.ReasonsForStay.join("; ") : (resp.ReasonsForStay || ""),
-              resp.SpecialOccasions || "",
-              Array.isArray(resp.TransportMethod) ? resp.TransportMethod.join("; ") : (resp.TransportMethod || ""),
-              resp.CheckInTime || "", resp.GuestContactNumbers || "", resp.EmergencyContactDetails || "",
-              resp.InsuranceDetails || "", resp.AdditionalInformation || "", resp.Status || s.status,
-              ...Object.values(namePartsForResponse(resp, i)), travelInformation(resp, "arrival", i), travelInformation(resp, "departure", i), resp[`Guest${i}InsuranceDetails`] || resp.InsuranceDetails || "", b.lastNight || "", resp.ReasonsForStayOther || ""
-            ]);
-          }
-        }
-        if (count === 0) {
-          consolidatedRows.push([
-            b.nbid, normalizeBookingStage(b.stage), b.bookingType, b.contactName, b.contactEmail,
-            b.checkIn, b.checkOut, b.nights, s.name, s.pin, s.bedConfig,
-            "Guest 1", "", "Pending Submission", "", "", "", "", "None declared", "None declared",
-            "", "", "", "", "", "", "", "", s.status, "", "", "", "", "", "", b.lastNight || "", resp.ReasonsForStayOther || ""
-          ]);
-        }
-      }
-    }
-    const wsConsolidated = XLSX.utils.aoa_to_sheet(consolidatedRows);
-    XLSX.utils.book_append_sheet(wb, wsConsolidated, "Consolidated Register");
-
-    // Write file
-    const dateStr = new Date().toISOString().split("T")[0];
-    XLSX.writeFile(wb, `Kishindo_Guest_Database_${dateStr}.xlsx`);
-  }
+  async function downloadMultiSheetExcel() { return runFullExport('xlsx'); }
 
   // ── Lodge Anchor: Edit Booking Logic ──
   function openEditBookingModal() {
@@ -3303,7 +3367,7 @@ https://kishindowild.com/`;
   }
 
   async function processNightsBridgeImport() {
-    if (State.clearInProgress) { setImportStatus("Wait for the clear-bookings operation to finish.", "warning"); return; }
+    if (State.clearInProgress || State.exportInProgress) { setImportStatus("Wait for the clear-bookings or export operation to finish.", "warning"); return; }
     if (State.importInProgress) return;
     State.importInProgress = true;
     const modal = document.getElementById("nightsBridgeModal");
@@ -3662,7 +3726,7 @@ Some earlier records may already have been saved. Correct the issue, then retry 
     updateGuestColMapping,
     processNightsBridgeImport,
     async clearDatabaseAction() {
-      if (State.clearInProgress || State.importInProgress) {
+      if (State.clearInProgress || State.importInProgress || State.exportInProgress) {
         alert("Please wait for the current booking operation to finish.");
         return;
       }

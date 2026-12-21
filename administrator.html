@@ -127,13 +127,14 @@
             <a href="index.html" target="_blank" class="btn btn-outline btn-sm" style="text-decoration:none;">🔑 Guest Login Portal ↗</a>
             <button class="btn btn-ochre btn-sm" onclick="window.KishindoApp.openNewBookingModal()">+ New Booking</button>
             <button class="btn btn-outline btn-sm" onclick="window.KishindoApp.openNightsBridgeModal()">📥 Import NightsBridge (.xlsx / .csv)</button>
-            <button class="btn btn-primary btn-sm" onclick="window.KishindoApp.downloadMultiSheetExcel()">📊 Download Excel</button>
-            <button class="btn btn-outline btn-sm" onclick="window.KishindoApp.downloadJSON()">⬇ Backup JSON</button>
+            <button id="exportExcelBtn" class="btn btn-primary btn-sm" onclick="window.KishindoApp.downloadMultiSheetExcel()">📊 Export Excel</button>
+            <button id="exportJsonBtn" class="btn btn-outline btn-sm" onclick="window.KishindoApp.downloadJSON()">⬇ Export JSON</button>
             <button id="manageTeamBtn" class="btn btn-outline btn-sm" style="display:none;border-color:var(--brand-ochre);color:var(--brand-ochre);" onclick="window.KishindoApp.openManageTeamModal()">👥 Manage Team</button>
             <button id="clearAllBookingsBtn" class="btn btn-danger btn-sm" style="display:none;" onclick="window.KishindoApp.clearDatabaseAction()">🗑️ Clear All Bookings</button>
           </div>
         </div>
 
+        <p id="exportStatus" role="status" aria-live="polite" hidden style="margin:0 0 16px;padding:10px 12px;border-left:3px solid var(--olive-sage);background:var(--sand-light);font-size:13px;"></p>
         <p id="clearBookingsStatus" role="status" aria-live="polite" hidden style="margin:0 0 16px;padding:10px 12px;border-left:3px solid var(--olive-sage);background:var(--sand-light);font-size:13px;"></p>
         <p id="duplicatePinWarning" role="alert" hidden style="margin:0 0 16px;padding:10px 12px;border-left:3px solid var(--error-rust);background:var(--sand-light);font-size:13px;"></p>
         <!-- Bookings List -->
@@ -776,6 +777,6 @@
   </div>
 
   <!-- Application Engine -->
-  <script src="app.js?v=20261221-unique-suite-pins"></script>
+  <script src="app.js?v=20261221-all-fields-export"></script>
 </body>
 </html>

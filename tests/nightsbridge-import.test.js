@@ -9,7 +9,7 @@ function harness(options = {}) {
   const doc = { addEventListener() {}, getElementById: () => null };
   const window = { location: { hostname: 'localhost', origin: 'https://test.example', pathname: '/admin' } };
   const source = readFileSync(new URL('../app.js', import.meta.url), 'utf8').replace(/\}\)\(\);\s*$/, `
-    window.__test = { detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview, buildOperationsSummary, renderRoomingDetailCards, buildImportRoster, resetGuestFormFields, fillImportField, fillMissingStay, generatePin, suitePinInventory, allocateSuitePins, duplicateSuitePinGroups };
+    window.__test = { detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview, buildOperationsSummary, renderRoomingDetailCards, buildImportRoster, resetGuestFormFields, fillImportField, fillMissingStay, generatePin, suitePinInventory, allocateSuitePins, duplicateSuitePinGroups, buildFullExport, createFullExportWorkbook, downloadJSON };
     loadStaffDashboard = async () => { State.staffBookings = await DataStore.getBookings(); };
     closeNightsBridgeModal = () => {};
   })();`);
@@ -663,4 +663,100 @@ test('guest-only spreadsheet with no reservations and no stay dates displays an 
  assert.equal(ui.status.dataset.kind,'error');
  assert.match(ui.status.textContent,/No reservations exist yet/);
  assert.match(ui.status.textContent,/Arrival Date and Last Night/);
+});
+
+test('full JSON and Excel export retains every known and custom field, raw status, timestamps, guest slots and blank answers',()=>{
+ const h=harness();
+ const snapshot={
+   bookings:[{nbid:'12340001',pin_prefix:'1234',check_in:'2027-04-01',updated_at:'booking-db-version',booking_data:{
+     nbid:'12340001',stage:'Confirmed',contactName:'Example Guest',checkIn:'2027-04-01',checkOut:'2027-04-03',guestCount:3,
+     customBookingField:{verified:false,number:0},auditLog:[{action:'Example'}],suites:[
+       {name:'Tibo',pin:'1234-321',guestCount:2,bedConfig:'Twin Beds',status:'Partial',customRoomField:'test-suite-value'},
+       {name:'Ussuri',pin:'1234-654',guestCount:1,status:'Pending'}
+     ]
+   }}],
+   responses:[{nbid:'12340001',suite:'Tibo',status:'Partial',updated_at:'response-db-version',response_data:{
+     nbid:'12340001',suite:'Tibo',Status:'Partial',Guest1FullName:'Dr Example Guest',Guest1HasDiet:'No',Guest1HasMed:'Yes',Guest1MedicalConditions:'Example allergy',
+     Guest2FullName:'Other Guest',Guest2CustomField:'guest-extra',BookingAgency:'Test agency',PrimaryEmail:'guest@example.com',ReasonsForStay:['Birds','Photography'],CustomFormValue:{value:0,flag:false}
+   }}]
+ };
+ const {backup,tables}=h.buildFullExport(snapshot);
+ const t=name=>tables.find(table=>table.name===name);
+ const obj=(table,row)=>Object.fromEntries(table.columns.map((col,i)=>[col,row[i]]));
+ const all=t('Suites & All Form Fields'),tibo=obj(all,all.rows[0]),ussuri=obj(all,all.rows[1]);
+ assert.equal(all.rows.length,2);
+ assert.equal(tibo['Suite / customRoomField'],'test-suite-value');
+ assert.equal(tibo['Form / Guest2CustomField'],'guest-extra');
+ assert.equal(tibo['Form / Guest1MedicalConditions'],'Example allergy');
+ assert.equal(tibo['Form / Guest1HasDiet'],'No');
+ assert.equal(tibo['Form / Guest1DOB'],null);
+ assert.equal(tibo['Response Updated At'],'response-db-version');
+ assert.equal(tibo['Form / CustomFormValue'].flag,false);
+ assert.equal(ussuri['Form / Guest1FullName'],null);
+ assert.equal(ussuri['Suite Form Status'],'Pending');
+ const register=t('Consolidated Register');
+ assert.equal(register.rows.length,3);
+ const g1=obj(register,register.rows[0]),g2=obj(register,register.rows[1]),pending=obj(register,register.rows[2]);
+ assert.equal(g1['Guest Prefix'],'Dr');
+ assert.equal(g1['Medical / Allergy Information'],'Example allergy');
+ assert.equal(g1['Dietary Requirements'],'None declared');
+ assert.equal(g2['Guest / CustomField'],'guest-extra');
+ assert.equal(g2['Guest Number'],2);
+ assert.equal(pending['Guest Full Name'],null);
+ assert.equal(pending['Guest Number'],1);
+ assert.equal(g1['Last Night'],'2027-04-02');
+ assert.equal(backup.bookings[0].customBookingField.verified,false);
+ assert.equal(backup.responses['12340001_Tibo'].Guest2CustomField,'guest-extra');
+ assert.equal(backup.tables.length,7);
+ for(const table of tables) for(const row of table.rows) assert.equal(row.length,table.columns.length,table.name);
+ // Every field on the guest portal is present even if it has never been saved.
+ const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ for(const [,field] of html.matchAll(/(?:name|data-field)="([A-Za-z][A-Za-z0-9]+)"/g)){
+   if(['viewport','description','theme','password','username'].includes(field)||!(/^(?:Guest|HasGuest|PrimaryEmail|BookingAgency|CheckIn|CheckOut|RoomConfiguration|ReasonsForStay|SpecialOccasions|TransportMethod|SelfDriveDeparture|ArrivalDetails|DepartureDetails|EmergencyContactDetails|InsuranceDetails|AdditionalInformation|HowDidYouHear)/.test(field)))continue;
+   assert.ok(all.columns.includes('Form / '+field),field);
+ }
+});
+
+test('XLSX workload uses matching tables, preserves arrays and long values without truncation',()=>{
+ const h=harness(),long='x'.repeat(65003);
+ const tables=[{name:'All Fields',columns:['NBID','Value','Choices','Flag'],rows:[['01230001',long,['A','B'],false]]}];
+ const mock={utils:{
+   book_new:()=>({sheets:{}}),
+   aoa_to_sheet:rows=>({rows,'!ref':'A1:D2'}),
+   book_append_sheet:(book,sheet,name)=>book.sheets[name]=sheet
+ }};
+ const wb=h.createFullExportWorkbook(tables,mock);
+ assert.equal(wb.sheets['All Fields'].rows[1][0],'01230001');
+ assert.equal(wb.sheets['All Fields'].rows[1][1],'[See Long Values sheet]');
+ assert.equal(wb.sheets['All Fields'].rows[1][2],'["A","B"]');
+ assert.equal(wb.sheets['All Fields'].rows[1][3],false);
+ assert.equal(wb.sheets['Long Values'].rows.slice(1).map(r=>r[4]).join(''),long);
+ assert.ok(wb.sheets['All Fields']['!autofilter']);
+});
+
+test('complete export paginates bookings and responses separately without repeatedly reading per-guest data',async()=>{
+ const h=harness(),calls=[];
+ h.DataStore.db={from:table=>({
+   select(fields){this.fields=fields;return this;},
+   order(){return this;},
+   async range(start,end){
+     calls.push([table,start,end,this.fields]);
+     const count=table==='bookings'?501:503;
+     return {data:Array.from({length:Math.max(0,Math.min(count-start,end-start+1))},(_,i)=>({nbid:String(start+i),...(table==='bookings'?{booking_data:{nbid:String(start+i)}}:{suite:'Tibo',response_data:{}})})),error:null};
+   }
+ })};
+ const snapshot=await h.DataStore.getExportSnapshot();
+ assert.equal(snapshot.bookings.length,501);
+ assert.equal(snapshot.responses.length,503);
+ assert.equal(calls.length,4);
+ assert.match(calls[2][3],/status,updated_at/);
+});
+
+test('export preserves unallocated response data instead of silently dropping it',()=>{
+ const h=harness();
+ const {tables}=h.buildFullExport({bookings:[{nbid:'12340001',booking_data:{nbid:'12340001',suites:[]}}],responses:[{nbid:'12340001',suite:'Guide',status:'Complete',response_data:{Guest1FullName:'Historic Guest'}}]});
+ const suites=tables.find(t=>t.name==='Suites & All Form Fields');
+ assert.equal(suites.rows.length,1);
+ assert.equal(suites.rows[0][suites.columns.indexOf('Suite Allocated')],false);
+ assert.equal(suites.rows[0][suites.columns.indexOf('Form / Guest1FullName')],'Historic Guest');
 });
