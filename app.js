@@ -132,22 +132,45 @@
     },
 
     async staffApiRequest(path, { method = 'GET', body } = {}) {
-      const { data: { session }, error: sessionError } = await this.auth.getSession();
-      if (sessionError) throw sessionError;
-      if (!session) throw new Error('Your staff session has expired. Please sign in again.');
+      const controller = new AbortController();
+      let timer;
+      try {
+        const request = (async () => {
+          const { data: { session }, error: sessionError } = await this.auth.getSession();
+          if (sessionError) throw sessionError;
+          if (!session) throw new Error('Your staff session has expired. Please sign in again.');
 
-      const headers = { Authorization: `Bearer ${session.access_token}` };
-      const options = { method, headers };
-      if (body !== undefined) {
-        headers['Content-Type'] = 'application/json';
-        options.body = JSON.stringify(body);
+          const headers = { Authorization: `Bearer ${session.access_token}` };
+          const options = { method, headers, signal: controller.signal };
+          if (body !== undefined) {
+            headers['Content-Type'] = 'application/json';
+            options.body = JSON.stringify(body);
+          }
+          const response = await fetch(path, options);
+          let result;
+          try { result = await response.json(); }
+          catch { throw new Error(`The staff service returned an unexpected response (HTTP ${response.status}). Refresh the team list before retrying.`); }
+          if (!response.ok) {
+            const error = new Error(result.error || `The staff request failed (HTTP ${response.status}).`);
+            error.status = response.status;
+            throw error;
+          }
+          return result;
+        })();
+        const timeout = new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            controller.abort();
+            reject(new Error('The staff service did not respond in time. Refresh the team list before retrying; the account may already have been saved.'));
+          }, 25000);
+        });
+        return await Promise.race([request, timeout]);
+      } catch (error) {
+        if (error?.name === 'AbortError') throw new Error('The staff request timed out. Refresh the team list before retrying; the account may already have been saved.');
+        if (error instanceof TypeError) throw new Error('Unable to connect to the staff service. Check your connection and refresh the team list before retrying.');
+        throw error;
+      } finally {
+        clearTimeout(timer);
       }
-      const response = await fetch(path, options);
-      const result = await response.json();
-      if (!response.ok) {
-        throw new Error(result.error || 'The staff service is temporarily unavailable.');
-      }
-      return result;
     },
 
     async getBookings() {
@@ -463,14 +486,25 @@
       return record;
     },
 
-    async getStaffUsers() {
-      if (this.db) {
-        const { data, error } = await this.db
-          .from('staff_users')
-          .select('id, email, name, role, created_by, created_at')
-          .order('email');
+    async staffRead(query) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      try {
+        const { data, error } = await query.abortSignal(controller.signal);
+        if (controller.signal.aborted) throw new Error('The team database did not respond in time. Please try again.');
         if (error) throw error;
         return data;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+
+    async getStaffUsers() {
+      if (this.db) {
+        return this.staffRead(this.db
+          .from('staff_users')
+          .select('id, email, name, role, created_by, created_at')
+          .order('email'));
       }
       if (!this.isLocalDevelopment()) return [];
 
@@ -488,10 +522,14 @@
       const { password, ...staffRecord } = user;
       const record = { ...staffRecord, email, updatedAt: new Date().toISOString() };
       if (this.db) {
-        return this.staffApiRequest('/api/staff/users', {
+        const result = await this.staffApiRequest('/api/staff/users', {
           method: 'POST',
           body: { ...record, password }
         });
+        if (!result.staffUser?.id || result.staffUser.email?.toLowerCase() !== email || result.staffUser.role !== user.role) {
+          throw new Error('The server did not confirm that the team member and role were saved. Refresh the team list before retrying.');
+        }
+        return result.staffUser;
       }
       if (!this.isLocalDevelopment()) {
         throw new Error('Staff account could not be saved because Supabase is not configured.');
@@ -523,13 +561,11 @@
     async getStaffUser(email) {
       const normalized = email.toLowerCase();
       if (this.db) {
-        const { data, error } = await this.db
+        return this.staffRead(this.db
           .from('staff_users')
           .select('id, email, name, role, created_by, created_at')
           .eq('email', normalized)
-          .maybeSingle();
-        if (error) throw error;
-        return data;
+          .maybeSingle());
       }
       const all = await this.getStaffUsers();
       return all.find(u => u.email.toLowerCase() === normalized) || null;
@@ -3693,7 +3729,22 @@ Some earlier records may already have been saved. Correct the issue, then retry 
       }
       const modal = document.getElementById('manageTeamModal');
       if (modal) modal.classList.add('active');
-      await window.KishindoApp.renderTeamMembersList();
+      window.KishindoApp.setTeamUserStatus('');
+      try {
+        await window.KishindoApp.renderTeamMembersList();
+      } catch (error) {
+        window.KishindoApp.setTeamUserStatus(`Could not load team members: ${error?.message || 'Unknown database error.'}`, 'error');
+      }
+    },
+
+    setTeamUserStatus(message, kind = 'info') {
+      const status = document.getElementById('teamUserStatus');
+      if (status) {
+        status.hidden = !message;
+        status.textContent = message;
+        status.style.color = kind === 'error' ? '#a02626' : kind === 'success' ? '#34643b' : 'var(--charcoal-dark)';
+        status.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+      }
     },
 
     closeManageTeamModal() {
@@ -3704,7 +3755,10 @@ Some earlier records may already have been saved. Correct the issue, then retry 
     async renderTeamMembersList() {
       const container = document.getElementById('teamMembersListContainer');
       if (!container) return;
-      const users = await DataStore.getStaffUsers();
+      container.textContent = 'Loading team members…';
+      let users;
+      try { users = await DataStore.getStaffUsers(); }
+      catch (error) { container.textContent = 'Could not load team members.'; throw error; }
       const currentEmail = (window.KishindoApp.currentStaffEmail || '').toLowerCase();
 
       if (!users.length) {
@@ -3729,11 +3783,11 @@ Some earlier records may already have been saved. Correct the issue, then retry 
               const isSelf = u.email.toLowerCase() === currentEmail;
               return `
                 <tr style="border-bottom:1px solid rgba(0,0,0,0.05);">
-                  <td style="padding:10px 4px;font-weight:600;">${u.name || 'Team Member'}</td>
-                  <td style="padding:10px 4px;color:var(--charcoal-muted);">${u.email}</td>
+                  <td style="padding:10px 4px;font-weight:600;">${escapeImportHtml(u.name || 'Team Member')}</td>
+                  <td style="padding:10px 4px;color:var(--charcoal-muted);">${escapeImportHtml(u.email)}</td>
                   <td style="padding:10px 4px;"><span class="badge-status ${roleBadgeClass}">${roleName}</span></td>
                   <td style="padding:10px 4px;text-align:right;">
-                    ${isSelf ? '<span style="font-size:11px;color:var(--charcoal-muted);">(Current User)</span>' : `<button class="btn btn-danger btn-sm" style="padding:4px 8px;font-size:10px;" onclick="window.KishindoApp.deleteTeamUserAction('${u.email}')">Remove</button>`}
+                    ${isSelf ? '<span style="font-size:11px;color:var(--charcoal-muted);">(Current User)</span>' : `<button class="btn btn-danger btn-sm" style="padding:4px 8px;font-size:10px;" data-team-email="${escapeImportHtml(u.email)}">Remove</button>`}
                   </td>
                 </tr>
               `;
@@ -3741,48 +3795,89 @@ Some earlier records may already have been saved. Correct the issue, then retry 
           </tbody>
         </table>
       `;
+      container.querySelectorAll('[data-team-email]').forEach(button => {
+        button.addEventListener('click', () => window.KishindoApp.deleteTeamUserAction(button.dataset.teamEmail));
+      });
     },
 
     async submitAddTeamUser() {
-      const name = document.getElementById('team_user_name').value.trim();
-      const email = document.getElementById('team_user_email').value.trim().toLowerCase();
-      const password = document.getElementById('team_user_password').value;
-      const role = document.getElementById('team_user_role').value;
+      if (this.teamUserSaving) return;
+      const nameEl = document.getElementById('team_user_name');
+      const emailEl = document.getElementById('team_user_email');
+      const passwordEl = document.getElementById('team_user_password');
+      const roleEl = document.getElementById('team_user_role');
+      const button = document.getElementById('createTeamUserBtn');
+      const name = nameEl?.value.trim() || '';
+      const email = emailEl?.value.trim().toLowerCase() || '';
+      const password = passwordEl?.value || '';
+      const role = roleEl?.value;
+      const status = (message, kind) => this.setTeamUserStatus(message, kind);
 
-      if (!name || !email || !password) {
-        alert('Please fill in all user fields.');
+      if (this.currentStaffRole !== 'admin') {
+        status('Administrator access is required to add team members.', 'error');
         return;
       }
-
-      // Check unique email
-      const existing = await DataStore.getStaffUser(email);
-      if (existing) {
-        if (!confirm(`A user with email "${email}" already exists (${existing.name}, Role: ${existing.role.toUpperCase()}). Do you want to update this user's details and role?`)) {
-          return;
-        }
+      if (!name || name.length > 120) {
+        status('Enter the full name (1 to 120 characters).', 'error'); return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        status('Enter a valid email address.', 'error'); return;
+      }
+      if (password.length < 8) {
+        status('Password is too short. Use at least 8 characters.', 'error'); return;
+      }
+      if (!['admin', 'anchor'].includes(role)) {
+        status('Choose the Admin or Anchor role.', 'error'); return;
       }
 
-      await DataStore.saveStaffUser({
-        name,
-        email,
-        role,
-        password,
-        createdBy: window.KishindoApp.currentStaffEmail || 'admin',
-        createdAt: new Date().toISOString()
-      });
-      
-      document.getElementById('team_user_name').value = '';
-      document.getElementById('team_user_email').value = '';
-      document.getElementById('team_user_password').value = '';
-
-      await window.KishindoApp.renderTeamMembersList();
-      alert(`Team member ${name} (${email}) created successfully as ${role.toUpperCase()}.`);
+      this.teamUserSaving = true;
+      if (button) { button.disabled = true; button.textContent = 'Saving…'; }
+      status('Checking existing staff account…');
+      let saved = false;
+      try {
+        const existing = await DataStore.getStaffUser(email);
+        let allowUpdate = false;
+        if (existing) {
+          if (confirm(`A team member with this email already exists (${existing.role.toUpperCase()}). Replace their name, password and role?`) !== true) {
+            status('Cancelled. The existing team member was not changed.');
+            return;
+          }
+          allowUpdate = true;
+        }
+        status(allowUpdate ? 'Updating team member…' : 'Creating team member…');
+        await DataStore.saveStaffUser({
+          name, email, role, password, allowUpdate,
+          createdBy: this.currentStaffEmail || 'admin',
+          createdAt: new Date().toISOString()
+        });
+        saved = true;
+        if (nameEl) nameEl.value = '';
+        if (emailEl) emailEl.value = '';
+        if (passwordEl) passwordEl.value = '';
+        try {
+          await this.renderTeamMembersList();
+          status(`Team member ${allowUpdate ? 'updated' : 'created'} successfully: ${name} (${role.toUpperCase()}).`, 'success');
+        } catch (error) {
+          status(`Team member was saved, but the team list could not refresh: ${error?.message || 'Unknown error.'} Close and reopen Manage Team to check.`, 'error');
+        }
+      } catch (error) {
+        status(`Could not ${saved ? 'refresh' : 'save'} team member: ${error?.message || 'Unknown error.'}`, 'error');
+      } finally {
+        this.teamUserSaving = false;
+        if (button) { button.disabled = false; button.textContent = 'Create Team User'; }
+      }
     },
 
     async deleteTeamUserAction(email) {
-      if (!confirm(`Remove access for team user ${email}?`)) return;
-      await DataStore.deleteStaffUser(email);
-      await window.KishindoApp.renderTeamMembersList();
+      if (confirm(`Remove access for team user ${email}?`) !== true) return;
+      try {
+        this.setTeamUserStatus('Removing team member…');
+        await DataStore.deleteStaffUser(email);
+        await this.renderTeamMembersList();
+        this.setTeamUserStatus('Team member removed successfully.', 'success');
+      } catch (error) {
+        this.setTeamUserStatus(`Could not remove team member: ${error?.message || 'Unknown error.'}`, 'error');
+      }
     },
 
     async handleStaffLoginEmail() {

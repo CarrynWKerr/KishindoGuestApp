@@ -16,7 +16,7 @@
   <meta name="description" content="Kishindo Conservation Reserve — Lodge Anchor Operations & Administration">
 
   <!-- Stylesheet -->
-  <link rel="stylesheet" href="styles.css?v=20261221-safe-suite-import">
+  <link rel="stylesheet" href="styles.css?v=20261221-team-user-feedback">
 
   <!-- Supabase client & SheetJS -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -736,22 +736,22 @@
         <div style="border-top:1px solid var(--border-light);padding-top:20px;">
           <h4 style="font-size:12px;letter-spacing:0.14em;text-transform:uppercase;color:var(--charcoal-dark);margin-bottom:14px;">+ Add New Team Member</h4>
           
-          <form onsubmit="event.preventDefault(); window.KishindoApp.submitAddTeamUser();">
+          <form novalidate onsubmit="event.preventDefault(); window.KishindoApp.submitAddTeamUser();">
             <div class="field-row-2">
               <div class="field-group">
                 <label class="field-label">Full Name <span class="req">*</span></label>
-                <input type="text" id="team_user_name" placeholder="e.g. Sarah Jenkins" required>
+                <input type="text" id="team_user_name" placeholder="Full name" maxlength="120" autocomplete="name" required>
               </div>
               <div class="field-group">
                 <label class="field-label">Email Address <span class="req">*</span></label>
-                <input type="email" id="team_user_email" placeholder="sarah@kishindo.com" required>
+                <input type="email" id="team_user_email" placeholder="name@example.com" autocomplete="off" required>
               </div>
             </div>
 
             <div class="field-row-2">
               <div class="field-group">
                 <label class="field-label">Password <span class="req">*</span></label>
-                <input type="password" id="team_user_password" placeholder="At least 6 characters" minlength="6" required>
+                <input type="password" id="team_user_password" placeholder="At least 8 characters" minlength="8" autocomplete="new-password" required>
               </div>
               <div class="field-group">
                 <label class="field-label">Assigned Role <span class="req">*</span></label>
@@ -762,9 +762,10 @@
               </div>
             </div>
 
+            <p id="teamUserStatus" role="status" aria-live="polite" style="margin-top:12px;font-size:13px;white-space:pre-wrap;" hidden></p>
             <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:18px;">
               <button type="button" class="btn btn-outline" onclick="window.KishindoApp.closeManageTeamModal()">Close</button>
-              <button type="submit" class="btn btn-ochre">Create Team User</button>
+              <button type="submit" id="createTeamUserBtn" class="btn btn-ochre">Create Team User</button>
             </div>
           </form>
         </div>
@@ -774,6 +775,6 @@
   </div>
 
   <!-- Application Engine -->
-  <script src="app.js?v=20261221-safe-suite-import"></script>
+  <script src="app.js?v=20261221-team-user-feedback"></script>
 </body>
 </html>

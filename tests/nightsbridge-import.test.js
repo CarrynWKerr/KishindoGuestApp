@@ -533,3 +533,79 @@ test('partial anonymous linked row for Guest #2 never fills Guest #1 medical inf
   assert.equal(response.Guest1MedicalConditions,undefined);
   assert.equal(response.Guest2MedicalConditions,'Example allergy');
 });
+
+function installTeamUI(h, password = 'example-password') {
+  const status = {hidden:true, style:{}, setAttribute() {}, textContent:''};
+  const button = {disabled:false, textContent:'Create Team User'};
+  const fields = {
+    team_user_name:{value:'Example Team Member'},
+    team_user_email:{value:'team@example.com'},
+    team_user_password:{value:password},
+    team_user_role:{value:'anchor'},
+    teamUserStatus:status,
+    createTeamUserBtn:button
+  };
+  h.doc.getElementById = id => fields[id] || null;
+  h.app.currentStaffRole = 'admin';
+  h.DataStore.getStaffUser = async () => null;
+  h.app.renderTeamMembersList = async () => {};
+  return {status, button, fields};
+}
+
+test('team creation displays an explicit error for a password shorter than eight characters before any write', async () => {
+  const h = harness(), ui = installTeamUI(h, 'short12');
+  let writes = 0;
+  h.DataStore.saveStaffUser = async () => {writes++;};
+  await h.app.submitAddTeamUser();
+  assert.equal(writes,0);
+  assert.match(ui.status.textContent,/at least 8 characters/);
+  assert.equal(ui.status.hidden,false);
+});
+
+test('team creation displays the actual server failure, keeps form inputs and enables retry', async () => {
+  const h = harness(), ui = installTeamUI(h);
+  h.DataStore.saveStaffUser = async () => {assert.equal(ui.button.disabled,true); throw new Error('That email already exists.');};
+  await h.app.submitAddTeamUser();
+  assert.match(ui.status.textContent,/That email already exists/);
+  assert.equal(ui.fields.team_user_email.value,'team@example.com');
+  assert.equal(ui.button.disabled,false);
+});
+
+test('team creation confirms successful save, refreshes list and clears password', async () => {
+  const h = harness(), ui = installTeamUI(h);
+  let renders = 0, writes = 0;
+  h.app.renderTeamMembersList = async () => {renders++;};
+  h.DataStore.saveStaffUser = async u => {writes++; assert.equal(u.allowUpdate,false);};
+  await h.app.submitAddTeamUser();
+  assert.equal(writes,1); assert.equal(renders,1);
+  assert.match(ui.status.textContent,/created successfully/);
+  assert.equal(ui.fields.team_user_password.value,'');
+  assert.equal(ui.button.disabled,false);
+});
+
+test('team creation stops when admin declines updating an existing email', async () => {
+  const h = harness({confirm:()=>false}), ui=installTeamUI(h);
+  h.DataStore.getStaffUser=async()=>({role:'anchor'});
+  let writes=0; h.DataStore.saveStaffUser=async()=>{writes++;};
+  await h.app.submitAddTeamUser();
+  assert.equal(writes,0); assert.match(ui.status.textContent,/Cancelled/);
+  assert.equal(ui.button.disabled,false);
+});
+
+test('team creation reports a saved account separately from a failed team-list refresh', async () => {
+  const h=harness(),ui=installTeamUI(h);
+  h.DataStore.saveStaffUser=async()=>{};
+  h.app.renderTeamMembersList=async()=>{throw new Error('Network error');};
+  await h.app.submitAddTeamUser();
+  assert.match(ui.status.textContent,/was saved, but the team list could not refresh/);
+  assert.equal(ui.fields.team_user_password.value,'');
+});
+
+test('every admin team form uses the server password minimum and live feedback', () => {
+  for (const filename of ['admin.html','administrator.html','staff.html']) {
+    const html=readFileSync(new URL('../'+filename,import.meta.url),'utf8');
+    assert.match(html,/id="team_user_password"[^>]*minlength="8"/);
+    assert.match(html,/id="teamUserStatus" role="status" aria-live="polite"/);
+    assert.match(html,/id="createTeamUserBtn"/);
+  }
+});
