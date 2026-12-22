@@ -5,11 +5,11 @@ const {evaluateSuiteCompletion: evaluate}=globalThis.KishindoCompletion;
 const suite={name:'Tibo',guestCount:2};
 const booking={checkIn:'2027-04-01',checkOut:'2027-04-03',guestCount:3,suites:[suite,{name:'Ussuri',guestCount:1}]};
 function full(){
-  const form={PrimaryEmail:'guest@example.com',CheckInDate:booking.checkIn,CheckOutDate:booking.checkOut,HasGuest2:'Yes',RoomConfiguration:'Twin Beds',TransportMethod:['Private transfer'],ArrivalDetails:'Transfer pickup 10:00',DepartureDetails:'Return shuttle 09:00',CheckInTime:'14h00',InboundFlightUsed:'No',OutboundFlightUsed:'No',GuestContactNumbers:'+00 123456789'};
+  const form={PrimaryEmail:'guest@example.com',CheckInDate:booking.checkIn,CheckOutDate:booking.checkOut,HasGuest2:'Yes',HasGuest3:'No',BookingAgency:'N/A',ReasonsForStay:['N/A'],ReasonsForStayOther:'N/A',EmergencyContactDetails:'N/A',InsuranceDetails:'N/A',AdditionalInformation:'N/A',HowDidYouHear:'N/A',RoomConfiguration:'Twin Beds',TransportMethod:['Private transfer'],ArrivalDetails:'Transfer pickup 10:00',DepartureDetails:'Return shuttle 09:00',CheckInTime:'14h00',InboundFlightUsed:'No',OutboundFlightUsed:'No',GuestContactNumbers:'+00 123456789'};
   for(let i=1;i<=2;i++)Object.assign(form,{['Guest'+i+'FullName']:'Synthetic Guest '+i,['Guest'+i+'VisitedBefore']:'No',['Guest'+i+'DOB']:'1975-04-03',['Guest'+i+'Nationality']:'Canadian',['Guest'+i+'HasDiet']:'No',['Guest'+i+'HasMed']:'No'});
   return form;
 }
-test('all mandatory answers for both allocated guests make a suite complete, without optional answers',()=>{
+test('all applicable answers for both allocated guests, including explicit N/A, make a suite complete',()=>{
  const result=evaluate(booking,suite,full());assert.equal(result.status,'Complete');assert.equal(result.completed,result.required);assert.deepEqual(result.outstanding,[]);
 });
 test('no saved responses is Pending; a stale Complete flag cannot override missing required fields',()=>{
@@ -37,6 +37,7 @@ test('valid dates and actual nationality and travel information are required',()
 });
 test('a single guest in a separate suite is not required to fill in other suite guests',()=>{
  const form=full();for(const k of Object.keys(form))if(k.startsWith('Guest2')||k==='HasGuest2')delete form[k];
+ form.HasGuest2='No';
  assert.equal(evaluate(booking,booking.suites[1],form).status,'Complete');assert.equal(evaluate(booking,suite,form).status,'Partial');
 });
 test('celebration details are mandatory only when a celebration is selected',()=>{
@@ -51,15 +52,15 @@ test('legacy per-guest arrival and departure details count only when supplied fo
  assert.equal(evaluate(booking,suite,form).status,'Complete');
 });
 
-test('flight confirmation is mandatory, airline and local time required only for flights, number optional',()=>{
+test('flight confirmation is mandatory, airline and local time required only for flights, number or explicit N/A',()=>{
  const form=full();delete form.InboundFlightUsed;delete form.OutboundFlightUsed;
  assert.deepEqual(evaluate(booking,suite,form).outstanding.map(x=>x.field),['InboundFlightUsed','OutboundFlightUsed']);
  form.InboundFlightUsed='Yes';form.OutboundFlightUsed='No';
- assert.deepEqual(evaluate(booking,suite,form).outstanding.map(x=>x.field),['InboundAirline','InboundFlightTime']);
- form.InboundAirline='Example Airline';form.InboundFlightTime='25:99';
+ assert.deepEqual(evaluate(booking,suite,form).outstanding.map(x=>x.field),['InboundAirline','InboundFlightNumber','InboundFlightTime']);
+ form.InboundAirline='Example Airline';form.InboundFlightNumber='N/A';form.InboundFlightTime='25:99';
  assert.deepEqual(evaluate(booking,suite,form).outstanding.map(x=>x.field),['InboundFlightTime']);
  form.InboundFlightTime='10:20';assert.equal(evaluate(booking,suite,form).status,'Complete');
- form.OutboundFlightUsed='Yes';form.OutboundAirline='Example Charter';form.OutboundFlightTime='13:15';
+ form.OutboundFlightUsed='Yes';form.OutboundAirline='Example Charter';form.OutboundFlightNumber='AB123';form.OutboundFlightTime='13:15';
  assert.equal(evaluate(booking,suite,form).status,'Complete');
 });
 
@@ -68,4 +69,50 @@ test('flight times accept Excel local clock fractions and valid time formats',()
  assert.equal(norm(10.5/24),'10:30');assert.equal(norm(0),'00:00');
  assert.equal(norm('10h20'),'10:20');assert.equal(norm('4:15 PM'),'16:15');
  assert.equal(norm('24:01'),'');assert.equal(norm('TBC'),'');assert.equal(norm(45000),'');
+});
+
+test('every previously optional visible field requires an answer or explicit N/A',()=>{
+ const form=full();
+ const keys=['BookingAgency','ReasonsForStay','ReasonsForStayOther','EmergencyContactDetails','InsuranceDetails','AdditionalInformation','HowDidYouHear'];
+ for(const key of keys){
+   const missing={...form};delete missing[key];
+   const result=evaluate(booking,suite,missing);
+   assert.equal(result.status,'Partial',key);assert.deepEqual(result.outstanding.map(x=>x.field),[key],key);
+   missing[key]=key==='ReasonsForStay'?['TBC']:'TBC';
+   assert.equal(evaluate(booking,suite,missing).status,'Partial',key);
+ }
+ assert.equal(evaluate(booking,suite,{...form,ReasonsForStay:['N/A','Tiger photography']}).status,'Partial');
+ assert.equal(evaluate(booking,suite,{...form,ReasonsForStay:['Tiger photography'],AdditionalInformation:'None',BookingAgency:'Private Direct'}).status,'Complete');
+});
+test('conditional travel, flight, visit and suite occupancy questions are only required when applicable',()=>{
+ const form=full();
+ form.TransportMethod=['Self-driving'];form.Guest1VisitedBefore='Yes';
+ assert.deepEqual(evaluate(booking,suite,form).outstanding.map(x=>x.field),['Guest1VisitYear','SelfDriveDeparture']);
+ form.Guest1VisitYear='N/A';form.SelfDriveDeparture='N/A';
+ assert.deepEqual(evaluate(booking,suite,form).outstanding.map(x=>x.field),['SelfDriveDeparture']);
+ form.SelfDriveDeparture='Bloemfontein';
+ assert.equal(evaluate(booking,suite,form).status,'Complete');
+ delete form.HasGuest3;
+ assert.deepEqual(evaluate(booking,suite,form).outstanding.map(x=>x.field),['HasGuest3']);
+ assert.equal(evaluate(booking,{name:'Zaria',guestCount:2},form).status,'Complete');
+ form.HasGuest3='Yes';form.HasGuest4='Yes';
+ for(let i=3;i<=4;i++)for(const suffix of ['FullName','VisitedBefore','DOB','Nationality','HasDiet','HasMed'])form['Guest'+i+suffix]=form['Guest1'+suffix];
+ form.Guest3VisitedBefore='No';form.Guest4VisitedBefore='No';
+ const room={name:'Ussuri',guestCount:4};
+ assert.deepEqual(evaluate(booking,room,form).outstanding.map(x=>x.field),['Guest3BedConfig','Guest4BedConfig']);
+ form.Guest3BedConfig='Dedicated Day Bed (Single Bed)';form.Guest4BedConfig='Second Dedicated Day Bed (Single Bed)';
+ assert.equal(evaluate(booking,room,form).status,'Complete');
+});
+test('N/A cannot replace essential identity, contact, travel or safety answers',()=>{
+ const form=full();
+ for(const key of ['PrimaryEmail','Guest1FullName','Guest1DOB','Guest1Nationality','Guest1HasMed','Guest1HasDiet','ArrivalDetails','DepartureDetails','GuestContactNumbers','TransportMethod','CheckInTime','RoomConfiguration']){
+   const result=evaluate(booking,suite,{...form,[key]:key==='TransportMethod'?['N/A']:'N/A'});
+   assert.ok(result.outstanding.some(x=>x.field===key),key);
+ }
+ for(const value of ['Not applicable','N / A','None']){
+   assert.equal(evaluate(booking,suite,{...form,Guest1Nationality:value}).status,'Partial');
+   assert.equal(evaluate(booking,suite,{...form,AdditionalInformation:value}).status,'Complete');
+ }
+ form.Guest1HasMed='Yes';form.Guest1MedicalConditions='N/A';form.Guest1HasDiet='Yes';form.Guest1DietaryRequirements='N/A';
+ assert.deepEqual(evaluate(booking,suite,form).outstanding.map(x=>x.field),['Guest1DietaryRequirements','Guest1MedicalConditions']);
 });

@@ -168,7 +168,7 @@
 
           <div style="background:rgba(211,114,51,0.06); border:1px solid rgba(211,114,51,0.22); padding:12px 18px; border-radius:var(--radius-sm); margin-bottom:24px; font-size:12px; line-height:1.5; color:var(--charcoal-dark); display:flex; align-items:center; gap:10px;">
             <span style="font-size:16px;">✏️</span>
-            <span><strong>Editable Anytime:</strong> Fields marked * are needed for a complete form, but you may skip any field. Your answers save automatically while you work. Submit at the end, or return later using your suite PIN.</span>
+            <span><strong>Editable Anytime:</strong> Please answer every applicable question. Enter N/A where indicated if it does not apply. You may leave answers outstanding and complete them later. Your answers save automatically while you work. Submit at the end, or return later using your suite PIN.</span>
           </div>
 
           <!-- ── Section 1: Welcome & Contact ── -->
@@ -184,8 +184,8 @@
               <p class="field-helper">We will send your itinerary updates and arrival confirmations here.</p>
             </div>
             <div class="field-group">
-              <label class="field-label">Booking Agency <span style="font-weight:400;color:var(--charcoal-muted);">(if applicable)</span></label>
-              <input type="text" name="BookingAgency" placeholder="e.g. Tears Travel, Wilderness Safaris, or Private Direct">
+              <label class="field-label">Booking Agency <span class="req">*</span></label>
+              <input type="text" name="BookingAgency" placeholder="Agency name, Private Direct, or N/A">
             </div>
           </div>
 
@@ -229,13 +229,13 @@
                 </div>
               </div>
               <div class="field-group" id="visitYearGroup1" style="display: none;">
-                <label class="field-label">Year of previous visit</label>
-                <input type="text" name="Guest1VisitYear" placeholder="e.g. 2024">
+                <label class="field-label">Year of previous visit <span class="req">*</span></label>
+                <input type="text" name="Guest1VisitYear" placeholder="e.g. 2024, or N/A if unknown">
               </div>
 
               <!-- Question: Another guest? -->
               <div class="field-group" style="margin-top: 24px; padding: 16px; background: var(--sand-light); border-radius: var(--radius-sm);">
-                <label class="field-label" style="margin-bottom: 8px;">Is there another guest sharing this suite?</label>
+                <label class="field-label" style="margin-bottom: 8px;">Is there another guest sharing this suite? <span class="req">*</span></label>
                 <div class="options-grid" data-field="HasGuest2" data-type="radio">
                   <div class="option-card" onclick="window.KishindoApp.toggleGuestBlock(2, true)"><input type="radio" name="HasGuest2" value="Yes"><label class="option-card-label">Yes — Add Second Guest</label></div>
                   <div class="option-card" onclick="window.KishindoApp.toggleGuestBlock(2, false)"><input type="radio" name="HasGuest2" value="No"><label class="option-card-label">No — Just 1 Guest</label></div>
@@ -258,13 +258,13 @@
                 </div>
               </div>
               <div class="field-group" id="visitYearGroup2" style="display: none;">
-                <label class="field-label">Year of previous visit</label>
-                <input type="text" name="Guest2VisitYear" placeholder="e.g. 2024">
+                <label class="field-label">Year of previous visit <span class="req">*</span></label>
+                <input type="text" name="Guest2VisitYear" placeholder="e.g. 2024, or N/A if unknown">
               </div>
 
               <!-- Question: Another guest? -->
               <div class="field-group" style="margin-top: 24px; padding: 16px; background: var(--sand-light); border-radius: var(--radius-sm);">
-                <label class="field-label" style="margin-bottom: 8px;">Is there another guest sharing this suite?</label>
+                <label class="field-label" style="margin-bottom: 8px;">Is there another guest sharing this suite? <span class="req">*</span></label>
                 <div class="options-grid" data-field="HasGuest3" data-type="radio">
                   <div class="option-card" onclick="window.KishindoApp.toggleGuestBlock(3, true)"><input type="radio" name="HasGuest3" value="Yes"><label class="option-card-label">Yes — Add Third Guest</label></div>
                   <div class="option-card" onclick="window.KishindoApp.toggleGuestBlock(3, false)"><input type="radio" name="HasGuest3" value="No"><label class="option-card-label">No — Move On</label></div>
@@ -287,13 +287,13 @@
                 </div>
               </div>
               <div class="field-group" id="visitYearGroup3" style="display: none;">
-                <label class="field-label">Year of previous visit</label>
-                <input type="text" name="Guest3VisitYear" placeholder="e.g. 2024">
+                <label class="field-label">Year of previous visit <span class="req">*</span></label>
+                <input type="text" name="Guest3VisitYear" placeholder="e.g. 2024, or N/A if unknown">
               </div>
 
               <!-- Question: Another guest? -->
               <div class="field-group" style="margin-top: 24px; padding: 16px; background: var(--sand-light); border-radius: var(--radius-sm);">
-                <label class="field-label" style="margin-bottom: 8px;">Is there another guest sharing this suite?</label>
+                <label class="field-label" style="margin-bottom: 8px;">Is there another guest sharing this suite? <span class="req">*</span></label>
                 <div class="options-grid" data-field="HasGuest4" data-type="radio">
                   <div class="option-card" onclick="window.KishindoApp.toggleGuestBlock(4, true)"><input type="radio" name="HasGuest4" value="Yes"><label class="option-card-label">Yes — Add Fourth Guest (Max 4)</label></div>
                   <div class="option-card" onclick="window.KishindoApp.toggleGuestBlock(4, false)"><input type="radio" name="HasGuest4" value="No"><label class="option-card-label">No — Move On</label></div>
@@ -316,8 +316,8 @@
                 </div>
               </div>
               <div class="field-group" id="visitYearGroup4" style="display: none;">
-                <label class="field-label">Year of previous visit</label>
-                <input type="text" name="Guest4VisitYear" placeholder="e.g. 2024">
+                <label class="field-label">Year of previous visit <span class="req">*</span></label>
+                <input type="text" name="Guest4VisitYear" placeholder="e.g. 2024, or N/A if unknown">
               </div>
             </div>
 
@@ -392,7 +392,7 @@
 
             <!-- Guest 3 Bed Options (shown if 3 or 4 guests in Tibo/Ussuri) -->
             <div class="field-group" id="bedConfigGroupGuest3" style="display:none; margin-top:24px; padding-top:20px; border-top:1px solid var(--border-light);">
-              <label class="field-label">Guest 3 Bed Arrangement</label>
+              <label class="field-label">Guest 3 Bed Arrangement <span class="req">*</span></label>
               <div class="options-grid" data-field="Guest3BedConfig" data-type="radio">
                 <div class="option-card selected"><input type="radio" name="Guest3BedConfig" value="Dedicated Day Bed (Single Bed)" checked><label class="option-card-label">Dedicated Luxury Day Bed (Made up as comfortable single bed)</label></div>
                 <div class="option-card"><input type="radio" name="Guest3BedConfig" value="Dedicated Day Bed (Day Lounge)"><label class="option-card-label">Dedicated Day Bed (Arranged as relaxed daytime lounge)</label></div>
@@ -401,7 +401,7 @@
 
             <!-- Guest 4 Bed Options (shown if 4 guests in Ussuri) -->
             <div class="field-group" id="bedConfigGroupGuest4" style="display:none; margin-top:24px; padding-top:20px; border-top:1px solid var(--border-light);">
-              <label class="field-label">Guest 4 Bed Arrangement (Suite Ussuri)</label>
+              <label class="field-label">Guest 4 Bed Arrangement (Suite Ussuri) <span class="req">*</span></label>
               <div class="options-grid" data-field="Guest4BedConfig" data-type="radio">
                 <div class="option-card selected"><input type="radio" name="Guest4BedConfig" value="Second Dedicated Day Bed (Single Bed)" checked><label class="option-card-label">Second Dedicated Luxury Day Bed (Made up as comfortable single bed)</label></div>
                 <div class="option-card"><input type="radio" name="Guest4BedConfig" value="Second Dedicated Day Bed (Day Lounge)"><label class="option-card-label">Second Dedicated Day Bed (Arranged as relaxed daytime lounge)</label></div>
@@ -565,6 +565,7 @@
               <p class="step-lead">What draws you to Kishindo? Select all that apply — our guiding team will tailor vehicle positioning and sightings to your interests.</p>
             </div>
             <div class="field-group">
+              <label class="field-label">Reasons for your stay <span class="req">*</span></label>
               <div class="options-grid" data-field="ReasonsForStay" data-type="checkbox">
                 <div class="option-card"><input type="checkbox" value="Tiger photography"><label class="option-card-label">Tiger photography</label></div>
                 <div class="option-card"><input type="checkbox" value="Cheetah photography"><label class="option-card-label">Cheetah photography (Cheetah Metapopulation Project)</label></div>
@@ -580,11 +581,12 @@
                 <div class="option-card"><input type="checkbox" value="Travelling with a photography group or tour leader"><label class="option-card-label">Travelling with a photography group or tour leader</label></div>
                 <div class="option-card"><input type="checkbox" value="Visiting as part of a wider South African holiday"><label class="option-card-label">Visiting as part of a wider South African holiday</label></div>
                 <div class="option-card"><input type="checkbox" value="Returning to Kishindo after a previous visit"><label class="option-card-label">Returning to Kishindo after a previous visit</label></div>
+                <div class="option-card"><input type="checkbox" value="N/A"><label class="option-card-label">N/A — No specific interests</label></div>
               </div>
             </div>
             <div class="field-group" style="margin-top:16px;">
-              <label class="field-label">Other specific interests</label>
-              <textarea name="ReasonsForStayOther" placeholder="Tell our guiding team anything else…"></textarea>
+              <label class="field-label">Other specific interests <span class="req">*</span></label>
+              <textarea name="ReasonsForStayOther" placeholder="Tell our guiding team anything else, or enter N/A"></textarea>
             </div>
           </div>
 
@@ -619,8 +621,8 @@
                 <div class="option-card"><input type="checkbox" value="Self-driving"><label class="option-card-label">Self-driving</label></div>
               </div>
             </div>
-            <div class="field-group">
-              <label class="field-label">If self-driving, city/town of departure</label>
+            <div class="field-group" id="selfDriveDepartureGroup" style="display:none;">
+              <label class="field-label">Self-driving departure city/town <span class="req">*</span></label>
               <input type="text" name="SelfDriveDeparture" placeholder="e.g. Bloemfontein, Cape Town, Johannesburg">
             </div>
             <div class="field-group">
@@ -641,7 +643,7 @@
                   <input type="text" name="InboundAirline" id="InboundAirline" placeholder="Airline or charter operator">
                 </div>
                 <div class="field-row-2">
-                  <div class="field-group"><label class="field-label" for="InboundFlightNumber">Flight number (if known)</label><input type="text" name="InboundFlightNumber" id="InboundFlightNumber" placeholder="e.g. AB123"></div>
+                  <div class="field-group"><label class="field-label" for="InboundFlightNumber">Flight number (if known) <span class="req">*</span></label><input type="text" name="InboundFlightNumber" id="InboundFlightNumber" placeholder="e.g. AB123 or N/A"></div>
                   <div class="field-group"><label class="field-label" for="InboundFlightTime">Scheduled flight arrival time (local) <span class="req">*</span></label><input type="time" name="InboundFlightTime" id="InboundFlightTime"></div>
                 </div>
               </div>
@@ -664,7 +666,7 @@
                   <input type="text" name="OutboundAirline" id="OutboundAirline" placeholder="Airline or charter operator">
                 </div>
                 <div class="field-row-2">
-                  <div class="field-group"><label class="field-label" for="OutboundFlightNumber">Flight number (if known)</label><input type="text" name="OutboundFlightNumber" id="OutboundFlightNumber" placeholder="e.g. AB123"></div>
+                  <div class="field-group"><label class="field-label" for="OutboundFlightNumber">Flight number (if known) <span class="req">*</span></label><input type="text" name="OutboundFlightNumber" id="OutboundFlightNumber" placeholder="e.g. AB123 or N/A"></div>
                   <div class="field-group"><label class="field-label" for="OutboundFlightTime">Scheduled flight departure time (local) <span class="req">*</span></label><input type="time" name="OutboundFlightTime" id="OutboundFlightTime"></div>
                 </div>
               </div>
@@ -692,8 +694,8 @@
               <textarea name="GuestContactNumbers" placeholder="Include country code, e.g. +44 7700 900451 or +27 82 123 4567" required></textarea>
             </div>
             <div class="field-group">
-              <label class="field-label">Emergency Contact Person</label>
-              <textarea name="EmergencyContactDetails" placeholder="Name, relationship, and contact telephone number"></textarea>
+              <label class="field-label">Emergency Contact Person <span class="req">*</span></label>
+              <textarea name="EmergencyContactDetails" placeholder="Name, relationship, and contact telephone number, or N/A"></textarea>
             </div>
           </div>
 
@@ -705,8 +707,8 @@
               <p class="step-lead">Comprehensive travel and medical insurance is required for all guests travelling in remote reserves.</p>
             </div>
             <div class="field-group">
-              <label class="field-label">Insurance Provider & Policy Number</label>
-              <textarea name="InsuranceDetails" placeholder="e.g. Allianz Global Medical #AG-991204, 24h Assistance: +44 20 8603 9999"></textarea>
+              <label class="field-label">Insurance Provider & Policy Number <span class="req">*</span></label>
+              <textarea name="InsuranceDetails" placeholder="e.g. Allianz Global Medical #AG-991204, 24h Assistance: +44 20 8603 9999, or N/A"></textarea>
             </div>
           </div>
 
@@ -718,12 +720,12 @@
               <p class="step-lead">Is there any additional information or personal preferences that will help us personalise your visit?</p>
             </div>
             <div class="field-group">
-              <label class="field-label">Additional Requests or Notes</label>
-              <textarea name="AdditionalInformation" placeholder="e.g. Photography beanbag requests, drone permits, specific wine preferences, twin bed setup…"></textarea>
+              <label class="field-label">Additional Requests or Notes <span class="req">*</span></label>
+              <textarea name="AdditionalInformation" placeholder="e.g. Photography beanbag requests, drone permits, specific wine preferences, twin bed setup, or N/A"></textarea>
             </div>
             <div class="field-group">
-              <label class="field-label">Where did you hear about Kishindo Conservation Reserve?</label>
-              <textarea name="HowDidYouHear" placeholder="e.g. Recommended by friend, travel agent, social media, conservation documentary…"></textarea>
+              <label class="field-label">Where did you hear about Kishindo Conservation Reserve? <span class="req">*</span></label>
+              <textarea name="HowDidYouHear" placeholder="e.g. Recommended by friend, travel agent, social media, conservation documentary, or N/A"></textarea>
             </div>
           </div>
 
@@ -833,7 +835,7 @@
   </main>
 
   <!-- Application Logic -->
-  <script src="common/completion.js?v=20261221-flight-details"></script>
-  <script src="app.js?v=20261221-background-autosave"></script>
+  <script src="common/completion.js?v=20261222-all-applicable-fields"></script>
+  <script src="app.js?v=20261222-all-applicable-fields"></script>
 </body>
 </html>

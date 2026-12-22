@@ -1198,6 +1198,7 @@
 
     activeEl.querySelectorAll('input[type="text"], input[type="email"], input[type="date"], input[type="tel"], input[type="time"], textarea').forEach(inp => {
       if (!inp.name) return;
+      if(inp.name==='SelfDriveDeparture' && !activeEl.querySelector('[data-field="TransportMethod"] input[value="Self-driving"]:checked'))return;
       const flightMatch=/^(Inbound|Outbound)(Airline|FlightNumber|FlightTime)$/.exec(inp.name);
       if(flightMatch){const used=activeEl.querySelector(`input[name="${flightMatch[1]}FlightUsed"]:checked`)?.value||State.formData[flightMatch[1]+'FlightUsed'];if(used!=='Yes')return;}
       const guestMatch=/^Guest([1-4])/.exec(inp.name);
@@ -1255,8 +1256,28 @@
     setGuestSavePill('✓ Saved');
   }
 
+  function syncSelfDriveField() {
+    const group=document.getElementById('selfDriveDepartureGroup');
+    const checkbox=document.querySelector('[data-field="TransportMethod"] input[value="Self-driving"]');
+    const selected=checkbox ? checkbox.checked : (State.formData.TransportMethod||[]).includes('Self-driving');
+    if(group)group.style.display=selected?'block':'none';
+  }
+
+  function syncInterestChoices(checkbox) {
+    if(!checkbox?.checked)return;
+    const grid=checkbox.closest('[data-field="ReasonsForStay"]');
+    if(!grid)return;
+    grid.querySelectorAll('input[type="checkbox"]').forEach(choice=>{
+      if(choice!==checkbox && (checkbox.value==='N/A'||choice.value==='N/A')){
+        choice.checked=false;
+        choice.closest('.option-card')?.classList.remove('selected');
+      }
+    });
+  }
+
   function syncConditionalFieldVisibility() {
     const data = State.formData;
+    syncSelfDriveField();
     for(const direction of ['Inbound','Outbound']){
       const fields=document.getElementById(direction.toLowerCase()+'FlightFields');
       if(fields)fields.style.display=data[direction+'FlightUsed']==='Yes'?'block':'none';
@@ -1314,9 +1335,10 @@
       }
       if (radios.length) continue;
 
-      // Checkboxes
-      if (Array.isArray(val)) {
-        val.forEach(v => {
+      // Checkboxes (also support older imports containing a single text value).
+      const checkboxGrid = document.querySelector(`.options-grid[data-field="${key}"][data-type="checkbox"]`);
+      if (Array.isArray(val) || checkboxGrid) {
+        (Array.isArray(val)?val:[val]).forEach(v => {
           const grid = document.querySelector(`.options-grid[data-field="${key}"]`);
           const cb = Array.from(grid?.querySelectorAll('input[type="checkbox"]') || []).find(input => input.value === v);
           if (cb) {
@@ -2329,7 +2351,13 @@ https://kishindowild.com/`;
     // Only the guest form autosaves; staff forms are never submitted by typing.
     const guestForm=document.getElementById('guestFormScreen');
     const onGuestEdit=event=>{
-      if(event.target.matches?.('input, textarea, select')&&event.target.closest('.step-container.active'))scheduleGuestAutosave();
+      if(event.target.matches?.('input, textarea, select')&&event.target.closest('.step-container.active')){
+        if(event.target.type==='checkbox'){
+          syncInterestChoices(event.target);
+          if(event.target.closest('[data-field="TransportMethod"]'))syncSelfDriveField();
+        }
+        scheduleGuestAutosave();
+      }
     };
     guestForm?.addEventListener('input',onGuestEdit);
     guestForm?.addEventListener('change',onGuestEdit);
@@ -2372,6 +2400,8 @@ https://kishindowild.com/`;
         const cb = card.querySelector('input[type="checkbox"]');
         if (e.target !== cb) cb.checked = !cb.checked;
         card.classList.toggle('selected', cb.checked);
+        syncInterestChoices(cb);
+        if(grid.dataset.field==='TransportMethod')syncSelfDriveField();
       }
       if(card.closest('#guestFormScreen .step-container.active'))scheduleGuestAutosave();
     });

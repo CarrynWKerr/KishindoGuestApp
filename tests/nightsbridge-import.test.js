@@ -9,7 +9,7 @@ function harness(options = {}) {
   const doc = { addEventListener() {}, getElementById: () => null };
   const window = { location: { hostname: 'localhost', origin: 'https://test.example', pathname: '/admin' },scrollTo(){} };
   const source = readFileSync(new URL('../common/completion.js', import.meta.url), 'utf8') + "\n" + readFileSync(new URL('../app.js', import.meta.url), 'utf8').replace(/\}\)\(\);\s*$/, `
-    window.__test = { detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview, buildOperationsSummary, renderRoomingDetailCards, renderBookingOutstanding, scheduleGuestAutosave, runGuestAutosave, buildImportRoster, resetGuestFormFields, fillImportField, fillMissingStay, generatePin, suitePinInventory, allocateSuitePins, duplicateSuitePinGroups, buildFullExport, createFullExportWorkbook, downloadJSON };
+    window.__test = { detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview, buildOperationsSummary, renderRoomingDetailCards, renderBookingOutstanding, scheduleGuestAutosave, runGuestAutosave, buildImportRoster, resetGuestFormFields, syncInterestChoices, syncSelfDriveField, fillImportField, fillMissingStay, generatePin, suitePinInventory, allocateSuitePins, duplicateSuitePinGroups, buildFullExport, createFullExportWorkbook, downloadJSON };
     loadStaffDashboard = async () => { State.staffBookings = await DataStore.getBookings(); };
     closeNightsBridgeModal = () => {};
   })();`);
@@ -848,14 +848,14 @@ test('suite flight import does not combine an existing airline with a time from 
 });
 
 function completeOneGuestForm(){
- return {PrimaryEmail:'guest@example.com',CheckInDate:'2027-04-01',CheckOutDate:'2027-04-03',Guest1FullName:'Guest Example',Guest1VisitedBefore:'No',Guest1DOB:'1970-01-01',Guest1Nationality:'Canadian',Guest1HasDiet:'No',Guest1HasMed:'No',RoomConfiguration:'King Bed',TransportMethod:['Transfer'],ArrivalDetails:'Transfer 10:00',DepartureDetails:'Return 09:00',CheckInTime:'14h00',InboundFlightUsed:'No',OutboundFlightUsed:'No',GuestContactNumbers:'000 000 0000'};
+ return {BookingAgency:'N/A',HasGuest2:'No',ReasonsForStay:['N/A'],ReasonsForStayOther:'N/A',EmergencyContactDetails:'N/A',InsuranceDetails:'N/A',AdditionalInformation:'N/A',HowDidYouHear:'N/A',PrimaryEmail:'guest@example.com',CheckInDate:'2027-04-01',CheckOutDate:'2027-04-03',Guest1FullName:'Guest Example',Guest1VisitedBefore:'No',Guest1DOB:'1970-01-01',Guest1Nationality:'Canadian',Guest1HasDiet:'No',Guest1HasMed:'No',RoomConfiguration:'King Bed',TransportMethod:['Transfer'],ArrivalDetails:'Transfer 10:00',DepartureDetails:'Return 09:00',CheckInTime:'14h00',InboundFlightUsed:'No',OutboundFlightUsed:'No',GuestContactNumbers:'000 000 0000'};
 }
 
 test('booking-level checklist groups the exact outstanding fields by suite, named guest and shared fields',()=>{
  const h=harness();
  const b={nbid:'11112222',checkIn:'2027-04-01',checkOut:'2027-04-03',guestCount:3,suites:[{name:'Tibo',guestCount:1},{name:'Ussuri',guestCount:2}]};
  const complete={...completeOneGuestForm(),suite:'Tibo'};
- const partial={...completeOneGuestForm(),suite:'Ussuri',Guest2FullName:'Other <Guest>',Guest2VisitedBefore:'No',Guest2HasDiet:'No',Guest2HasMed:'No',InboundFlightUsed:'Yes',InboundAirline:'Example Airline'};
+ const partial={...completeOneGuestForm(),suite:'Ussuri',HasGuest2:'Yes',HasGuest3:'No',InboundFlightNumber:'N/A',Guest2FullName:'Other <Guest>',Guest2VisitedBefore:'No',Guest2HasDiet:'No',Guest2HasMed:'No',InboundFlightUsed:'Yes',InboundAirline:'Example Airline'};
  const panel={innerHTML:''};h.doc.getElementById=()=>panel;
  h.renderBookingOutstanding(b,[complete,partial]);
  assert.match(panel.innerHTML,/3 outstanding fields · 1 of 2 suites/);
@@ -1100,4 +1100,35 @@ test('new text entered during a slow background save remains queued and is saved
  assert.equal(saves.length,2);
  assert.equal(saves[1].PrimaryEmail,'latest@example.com');
  assert.equal(elements.get('autosavePill').textContent,'✓ Saved');
+});
+
+test('all guest-form questions are marked mandatory and N/A interests cannot coexist with selected interests',()=>{
+ const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+ const form=html.slice(html.indexOf('id="sec-welcome"'),html.indexOf('id="completionMissingPanel"'));
+ const labels=[...form.matchAll(/<label class="field-label"[^>]*>(.*?)<\/label>/gs)];
+ assert.ok(labels.length>40);
+ for(const label of labels)assert.match(label[1],/class="req"/,label[1]);
+ assert.match(form,/value="N\/A"><label class="option-card-label">N\/A/);
+ const h=harness();
+ const choices=['Tiger photography','Bird photography','N/A'].map(value=>({value,checked:true,closest(selector){return selector==='.option-card'?{classList:{remove(){}}}:grid;}}));
+ const grid={querySelectorAll:()=>choices};
+ h.syncInterestChoices(choices[2]);
+ assert.deepEqual(choices.map(c=>c.checked),[false,false,true]);
+ choices[0].checked=true;h.syncInterestChoices(choices[0]);
+ assert.deepEqual(choices.map(c=>c.checked),[true,false,false]);
+ const display={style:{}},drive={checked:false};
+ h.doc.getElementById=()=>display;h.doc.querySelector=()=>drive;
+ h.syncSelfDriveField();assert.equal(display.style.display,'none');
+ drive.checked=true;h.syncSelfDriveField();assert.equal(display.style.display,'block');
+});
+
+test('exports preserve explicit non-applicability and reflect new outstanding fields',()=>{
+ const h=harness(),form=completeOneGuestForm();
+ delete form.HowDidYouHear;
+ const booking={nbid:'11112222',checkIn:'2027-04-01',checkOut:'2027-04-03',guestCount:1,suites:[{name:'Tibo',guestCount:1}]};
+ const data=h.buildFullExport({bookings:[{nbid:booking.nbid,booking_data:booking}],responses:[{nbid:booking.nbid,suite:'Tibo',status:'Complete',response_data:form}]});
+ const table=data.tables.find(t=>t.name==='Suites & All Form Fields');
+ assert.equal(table.rows[0][table.columns.indexOf('Suite Form Status')],'Partial');
+ assert.equal(table.rows[0][table.columns.indexOf('Form / BookingAgency')],'N/A');
+ assert.ok(table.rows[0][table.columns.indexOf('Outstanding Mandatory Fields')].includes('How you heard about Kishindo (or N/A)'));
 });
