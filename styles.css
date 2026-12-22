@@ -1,26 +1,26 @@
 /* ══════════════════════════════════════════════════════════════
    KISHINDO CONSERVATION RESERVE — 5-STAR AFRICAN BRAND SYSTEM
-   Extracted faithfully from the 2026-2027 Rack Rate Card & kishindowild.com
+   Dune & Bronze — warm ivory, champagne sand, espresso and muted bronze
    ══════════════════════════════════════════════════════════════ */
 
 @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;1,400;1,500&family=Montserrat:wght@300;400;500;600;700&display=swap');
 
 :root {
-  /* ── Rate Card & Web Colour Palette ── */
+  /* ── Dune & Bronze Colour Palette ── */
   --bg-page:         #FAF9F6;       /* Crisp warm gallery white from Rate Card */
   --bg-white:        #FFFFFF;       /* Pure white card backgrounds */
-  --sand-header:     #E6E1D8;       /* Signature Rate Card banner taupe/sand (p. 2-5) */
-  --sand-light:      #F0ECE4;       /* Soft warm sand for alternating rows & cards */
-  --sand-box:        #EBE6DF;       /* Explanatory callout boxes (Rate Card p. 3) */
-  --border-light:    #DFD9CE;       /* Delicate table & card divider border */
+  --sand-header:     #E8DED1;       /* Dune sand banner */
+  --sand-light:      #F3EEE8;       /* Soft warm sand for alternating rows & cards */
+  --sand-box:        #EEE7DE;       /* Explanatory callout boxes (Rate Card p. 3) */
+  --border-light:    #DED4C8;       /* Delicate table & card divider border */
   
-  --brand-ochre:     #D37233;       /* Sun-disc terracotta / sunset amber from logo */
-  --brand-ochre-dark:#BC5E22;       /* Deep warm terracotta for active/hover */
-  --brand-ochre-soft:rgba(211,114,51,0.08); /* Soft ochre wash */
+  --brand-ochre:     #946046;       /* Muted bronze */
+  --brand-ochre-dark:#774831;       /* Deep bronze for active/hover */
+  --brand-ochre-soft:rgba(148,96,70,0.08); /* Soft ochre wash */
   
-  --charcoal-dark:   #1F2421;       /* Refined African slate / deep charcoal body text */
-  --charcoal-muted:  #6E6B65;       /* Muted subheadings, captions, helpers */
-  --charcoal-black:  #141715;       /* Deepest contrast headers & footers */
+  --charcoal-dark:   #2D2926;       /* Refined African slate / deep charcoal body text */
+  --charcoal-muted:  #6F645C;       /* Muted subheadings, captions, helpers */
+  --charcoal-black:  #211D1A;       /* Deepest contrast headers & footers */
   
   --olive-sage:      #6E7860;       /* Karoo sage / conservation green */
   --olive-light:     rgba(110,120,96,0.12);
@@ -34,8 +34,8 @@
   --radius-md:       6px;
   --radius-lg:       10px;
   
-  --shadow-subtle:   0 1px 3px rgba(31,36,33,0.04), 0 4px 12px rgba(31,36,33,0.03);
-  --shadow-elevated: 0 4px 20px rgba(31,36,33,0.08);
+  --shadow-subtle:   0 1px 3px rgba(45,41,38,0.04), 0 4px 12px rgba(45,41,38,0.03);
+  --shadow-elevated: 0 4px 20px rgba(45,41,38,0.08);
 }
 
 /* ── Reset & Global ── */
@@ -312,7 +312,7 @@ h1, h2, h3, h4 {
   min-height: 52px;
   padding: 14px 16px;
   border-radius: var(--radius-lg);
-  border-color: #D7D1C7;
+  border-color: #D8CDC0;
   background: #FFFEFC;
   font-size: 15px;
 }
@@ -369,7 +369,7 @@ h1, h2, h3, h4 {
 
 .pin-box:focus {
   border-color: var(--brand-ochre);
-  box-shadow: 0 0 0 3px rgba(211,114,51,0.15);
+  box-shadow: 0 0 0 3px rgba(148,96,70,0.15);
 }
 
 .error-banner {
@@ -586,7 +586,7 @@ textarea {
 
 input:focus, select:focus, textarea:focus {
   border-color: var(--brand-ochre);
-  box-shadow: 0 0 0 3px rgba(211,114,51,0.12);
+  box-shadow: 0 0 0 3px rgba(148,96,70,0.12);
 }
 
 textarea {
@@ -756,10 +756,10 @@ textarea {
   text-transform: uppercase;
 }
 .badge-pending    { background: var(--sand-header); color: var(--charcoal-dark); }
-.badge-partial    { background: rgba(211,114,51,0.14); color: var(--brand-ochre-dark); }
+.badge-partial    { background: rgba(148,96,70,0.14); color: var(--brand-ochre-dark); }
 .badge-complete   { background: var(--olive-light); color: var(--olive-sage); }
-.badge-cancelled  { background: #E8E5DF; color: #7A756D; border: 1px solid #D1CBC0; }
-.badge-provisional{ background: #FFF4EC; color: #D37233; border: 1px solid #F5C6A5; }
+.badge-cancelled  { background: #EAE3DB; color: #7A756D; border: 1px solid #D8CDC0; }
+.badge-provisional{ background: #F3E9E1; color: #946046; border: 1px solid #DBC4B4; }
 .badge-confirmed  { background: #F0F4ED; color: #4C6B38; border: 1px solid #C7D8BE; }
 .badge-ready      { background: #EBF3F5; color: #2D6A78; border: 1px solid #BCD3D9; }
 .badge-paid       { background: #DFEEE0; color: #315C32; border: 1px solid #AFCBAB; }
@@ -921,7 +921,7 @@ textarea {
   display: none;
   position: fixed;
   inset: 0;
-  background: rgba(31,36,33,0.55);
+  background: rgba(45,41,38,0.55);
   backdrop-filter: blur(3px);
   z-index: 1000;
   justify-content: center;
@@ -983,7 +983,7 @@ textarea {
   font-size: 13px;
   line-height: 1.5;
   background: var(--sand-light);
-  border-left: 3px solid var(--olive-sage);
+  border-left: 3px solid var(--brand-ochre);
 }
 #nb_import_status[data-kind="error"], #nb_import_status[data-kind="warning"] {
   border-left-color: var(--error-rust);
