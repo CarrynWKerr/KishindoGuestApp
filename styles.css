@@ -1,26 +1,29 @@
 /* ══════════════════════════════════════════════════════════════
    KISHINDO CONSERVATION RESERVE — 5-STAR AFRICAN BRAND SYSTEM
-   Dune & Bronze — warm ivory, champagne sand, espresso and muted bronze
+   Linen & Copper — warm pearl, linen, graphite and muted copper
    ══════════════════════════════════════════════════════════════ */
 
 @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;1,400;1,500&family=Montserrat:wght@300;400;500;600;700&display=swap');
 
 :root {
-  /* ── Dune & Bronze Colour Palette ── */
-  --bg-page:         #FAF9F6;       /* Crisp warm gallery white from Rate Card */
+  /* ── Linen & Copper Colour Palette ── */
+  --bg-page:         #F4F1EC;       /* Crisp warm gallery white from Rate Card */
   --bg-white:        #FFFFFF;       /* Pure white card backgrounds */
-  --sand-header:     #E8DED1;       /* Dune sand banner */
-  --sand-light:      #F3EEE8;       /* Soft warm sand for alternating rows & cards */
-  --sand-box:        #EEE7DE;       /* Explanatory callout boxes (Rate Card p. 3) */
-  --border-light:    #DED4C8;       /* Delicate table & card divider border */
+  --sand-header:     #F1EDE6;       /* Dune sand banner */
+  --sand-light:      #F4F1EC;       /* Soft warm sand for alternating rows & cards */
+  --sand-box:        #F1EDE6;       /* Explanatory callout boxes (Rate Card p. 3) */
+  --border-light:    #E0DED9;       /* Delicate table & card divider border */
   
-  --brand-ochre:     #946046;       /* Muted bronze */
-  --brand-ochre-dark:#774831;       /* Deep bronze for active/hover */
-  --brand-ochre-soft:rgba(148,96,70,0.08); /* Soft ochre wash */
+  --brand-copper:    #CB9275;
+  --button-text:     #3A302D;
+  --button-hover:    #D7A68D;
+  --brand-ochre:     #8A573F;       /* Muted bronze */
+  --brand-ochre-dark:#734832;       /* Deep bronze for active/hover */
+  --brand-ochre-soft:rgba(203,146,117,0.08); /* Soft ochre wash */
   
-  --charcoal-dark:   #2D2926;       /* Refined African slate / deep charcoal body text */
-  --charcoal-muted:  #6F645C;       /* Muted subheadings, captions, helpers */
-  --charcoal-black:  #211D1A;       /* Deepest contrast headers & footers */
+  --charcoal-dark:   #484848;       /* Refined African slate / deep charcoal body text */
+  --charcoal-muted:  #6E6E6E;       /* Muted subheadings, captions, helpers */
+  --charcoal-black:  #484848;       /* Deepest contrast headers & footers */
   
   --olive-sage:      #6E7860;       /* Karoo sage / conservation green */
   --olive-light:     rgba(110,120,96,0.12);
@@ -34,8 +37,8 @@
   --radius-md:       6px;
   --radius-lg:       10px;
   
-  --shadow-subtle:   0 1px 3px rgba(45,41,38,0.04), 0 4px 12px rgba(45,41,38,0.03);
-  --shadow-elevated: 0 4px 20px rgba(45,41,38,0.08);
+  --shadow-subtle:   0 1px 3px rgba(72,72,72,0.04), 0 4px 12px rgba(72,72,72,0.03);
+  --shadow-elevated: 0 4px 20px rgba(72,72,72,0.08);
 }
 
 /* ── Reset & Global ── */
@@ -136,25 +139,15 @@ h1, h2, h3, h4 {
   text-decoration: none;
 }
 
-.btn-primary {
-  background: var(--charcoal-dark);
-  color: var(--bg-white);
-  border-color: var(--charcoal-dark);
+.btn-primary, .btn-ochre {
+  background: var(--brand-copper);
+  color: var(--button-text);
+  border-color: var(--brand-copper);
 }
-.btn-primary:hover {
-  background: var(--brand-ochre);
-  border-color: var(--brand-ochre);
-  color: var(--bg-white);
-}
-
-.btn-ochre {
-  background: var(--brand-ochre);
-  color: var(--bg-white);
-  border-color: var(--brand-ochre);
-}
-.btn-ochre:hover {
-  background: var(--brand-ochre-dark);
-  border-color: var(--brand-ochre-dark);
+.btn-primary:hover, .btn-ochre:hover {
+  background: var(--button-hover);
+  border-color: var(--button-hover);
+  color: var(--button-text);
 }
 
 .btn-outline {
@@ -378,7 +371,7 @@ h1, h2, h3, h4 {
 
 .pin-box:focus {
   border-color: var(--brand-ochre);
-  box-shadow: 0 0 0 3px rgba(148,96,70,0.15);
+  box-shadow: 0 0 0 3px rgba(203,146,117,0.15);
 }
 
 .error-banner {
@@ -595,7 +588,7 @@ textarea {
 
 input:focus, select:focus, textarea:focus {
   border-color: var(--brand-ochre);
-  box-shadow: 0 0 0 3px rgba(148,96,70,0.12);
+  box-shadow: 0 0 0 3px rgba(203,146,117,0.12);
 }
 
 textarea {
@@ -765,7 +758,7 @@ textarea {
   text-transform: uppercase;
 }
 .badge-pending    { background: var(--sand-header); color: var(--charcoal-dark); }
-.badge-partial    { background: rgba(148,96,70,0.14); color: var(--brand-ochre-dark); }
+.badge-partial    { background: rgba(203,146,117,0.14); color: var(--brand-ochre-dark); }
 .badge-complete   { background: var(--olive-light); color: var(--olive-sage); }
 .badge-cancelled  { background: #EAE3DB; color: #7A756D; border: 1px solid #D8CDC0; }
 .badge-provisional{ background: #F3E9E1; color: #946046; border: 1px solid #DBC4B4; }
@@ -930,7 +923,7 @@ textarea {
   display: none;
   position: fixed;
   inset: 0;
-  background: rgba(45,41,38,0.55);
+  background: rgba(72,72,72,0.55);
   backdrop-filter: blur(3px);
   z-index: 1000;
   justify-content: center;
