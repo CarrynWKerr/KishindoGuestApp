@@ -307,6 +307,15 @@ h1, h2, h3, h4 {
   text-align: left;
 }
 
+/* Align the primary action with both PIN fields at every viewport width. */
+.guest-pin-form .btn-full {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: center;
+  white-space: normal;
+}
+
 .staff-auth-form input[type="email"],
 .staff-auth-form input[type="password"] {
   min-height: 52px;
