@@ -309,6 +309,21 @@ h1, h2, h3, h4 {
   white-space: normal;
 }
 
+/* Keep the operations sign-in action centred without changing other forms. */
+#staffAuthScreen form button[type="submit"].btn-full {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+  text-align: center;
+  white-space: normal;
+}
+
+/* Allow the login logos to fit comfortably on narrow phones. */
+.auth-logo-img {
+  max-width: min(280px, 100%);
+}
+
 .staff-auth-form input[type="email"],
 .staff-auth-form input[type="password"] {
   min-height: 52px;
