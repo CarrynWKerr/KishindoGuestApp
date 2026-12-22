@@ -191,6 +191,7 @@
 
     async staffApiRequest(path, { method = 'GET', body } = {}) {
       const controller = new AbortController();
+      const retryAdvice=path==='/api/staff/reservations'?'Refresh the reservations dashboard before retrying.':'Refresh the team list before retrying.';
       let timer;
       try {
         const request = (async () => {
@@ -207,7 +208,7 @@
           const response = await fetch(path, options);
           let result;
           try { result = await response.json(); }
-          catch { throw new Error(`The staff service returned an unexpected response (HTTP ${response.status}). Refresh the team list before retrying.`); }
+          catch { throw new Error(`The staff service returned an unexpected response (HTTP ${response.status}). ${retryAdvice}`); }
           if (!response.ok) {
             const error = new Error(result.error || `The staff request failed (HTTP ${response.status}).`);
             error.status = response.status;
@@ -218,13 +219,13 @@
         const timeout = new Promise((_, reject) => {
           timer = setTimeout(() => {
             controller.abort();
-            reject(new Error('The staff service did not respond in time. Refresh the team list before retrying; the account may already have been saved.'));
+            reject(new Error('The staff service did not respond in time. '+retryAdvice+' The operation may already have been saved.'));
           }, 25000);
         });
         return await Promise.race([request, timeout]);
       } catch (error) {
-        if (error?.name === 'AbortError') throw new Error('The staff request timed out. Refresh the team list before retrying; the account may already have been saved.');
-        if (error instanceof TypeError) throw new Error('Unable to connect to the staff service. Check your connection and refresh the team list before retrying.');
+        if (error?.name === 'AbortError') throw new Error('The staff request timed out. '+retryAdvice+' The operation may already have been saved.');
+        if (error instanceof TypeError) throw new Error('Unable to connect to the staff service. Check your connection. '+retryAdvice);
         throw error;
       } finally {
         clearTimeout(timer);
@@ -252,11 +253,7 @@
     async saveBooking(booking) {
       booking.stage = normalizeBookingStage(booking.stage);
       if (this.db) {
-        const { error } = await this.db.from('bookings').upsert({
-          nbid: String(booking.nbid),
-          booking_data: booking
-        }, { onConflict: 'nbid' });
-        if (error) throw error;
+        await this.staffApiRequest('/api/staff/reservations',{method:'POST',body:{action:'save-booking',booking:{...booking,nbid:String(booking.nbid)}}});
         return booking;
       }
       if (!this.isLocalDevelopment()) {
@@ -286,7 +283,13 @@
       }
     },
 
+    async authorizeImport() {
+      if (!isStaffAdmin()) throw new Error('NightsBridge imports are restricted to Administrators only.');
+      if(this.db) await this.staffApiRequest('/api/staff/reservations');
+    },
+
     async getImportBookings() {
+      if (!isStaffAdmin()) throw new Error('NightsBridge imports are restricted to Administrators only.');
       if (!this.db) return this.getBookings();
       this.importBookingVersions = new Map();
       this.importResponseVersions = new Map();
@@ -305,18 +308,16 @@
     },
 
     async saveImportBookings(bookings, progress = () => {}) {
+      if (!isStaffAdmin()) throw new Error('NightsBridge imports are restricted to Administrators only.');
       if (!this.db) return this.saveBookings(bookings, progress);
       const newBookings = bookings.filter(b => !this.importBookingVersions.has(String(b.nbid)));
       const existing = bookings.filter(b => this.importBookingVersions.has(String(b.nbid)));
       let done = 0;
       for (let i = 0; i < newBookings.length; i += 40) {
         const batch = newBookings.slice(i, i + 40);
-        const { data, error } = await this.db.from('bookings')
-          .insert(batch.map(b => ({ nbid: String(b.nbid), booking_data: b })))
-          .select('nbid,updated_at');
-        if (error) throw error;
-        if (data.length !== batch.length) throw new Error('Could not verify every new booking. Retry the import.');
-        for (const row of data) this.importBookingVersions.set(String(row.nbid), row.updated_at);
+        const result=await this.staffApiRequest('/api/staff/reservations',{method:'POST',body:{action:'import-insert',bookings:batch}});
+        if(result.rows?.length!==batch.length)throw new Error('Could not verify every new booking. Retry the import.');
+        for(const row of result.rows)this.importBookingVersions.set(String(row.nbid),row.updated_at);
         done += batch.length;
         progress(done, bookings.length);
       }
@@ -327,19 +328,18 @@
     },
 
     async saveImportBooking(booking) {
+      if (!isStaffAdmin()) throw new Error('NightsBridge imports are restricted to Administrators only.');
       if (!this.db) return this.saveBooking(booking);
       const nbid = String(booking.nbid);
       const version = this.importBookingVersions.get(nbid);
       if (!version) throw new Error('Booking changed while importing. Refresh and retry; existing information was not overwritten.');
-      const { data, error } = await this.db.from('bookings')
-        .update({ booking_data: booking }).eq('nbid', nbid).eq('updated_at', version)
-        .select('updated_at').maybeSingle();
-      if (error) throw error;
-      if (!data) throw new Error('A reservation changed during import. Retry to fill any fields that are still blank.');
-      this.importBookingVersions.set(nbid, data.updated_at);
+      const result=await this.staffApiRequest('/api/staff/reservations',{method:'POST',body:{action:'import-booking',booking,version}});
+      if(!result.updatedAt)throw new Error('A reservation changed during import. Retry to fill any fields that are still blank.');
+      this.importBookingVersions.set(nbid,result.updatedAt);
     },
 
     async getImportResponse(nbid, suite) {
+      if (!isStaffAdmin()) throw new Error('NightsBridge imports are restricted to Administrators only.');
       if (!this.db) return this.getResponse(nbid, suite);
       const key = JSON.stringify([String(nbid), suite]);
       const { data, error } = await this.db.from('responses')
@@ -350,25 +350,14 @@
     },
 
     async saveImportResponse(nbid, suite, response, isComplete) {
+      if (!isStaffAdmin()) throw new Error('NightsBridge imports are restricted to Administrators only.');
       if (!this.db) return this.saveResponse(nbid, suite, response, isComplete);
       const key = JSON.stringify([String(nbid), suite]);
       if (!this.importResponseVersions.has(key)) throw new Error('Missing response version; retry the import.');
       const version = this.importResponseVersions.get(key);
-      const updatedAt = new Date().toISOString();
-      const status = isComplete ? 'Complete' : 'Partial';
-      const row = {
-        nbid: String(nbid), suite, status, updated_at: updatedAt,
-        response_data: { ...response, nbid: String(nbid), suite, Status: status, updatedAt }
-      };
-      // Staff-only RLS permits these writes. A timestamp guard avoids overwriting
-      // an answer another guest or staff member saved after the import read it.
-      let query = this.db.from('responses');
-      query = version === null ? query.insert(row) : query.update(row)
-        .eq('nbid', String(nbid)).eq('suite', suite).eq('updated_at', version);
-      const { data, error } = await query.select('updated_at').maybeSingle();
-      if (error) throw error;
-      if (!data) throw new Error('A guest updated their form during import. Retry to fill remaining blank fields.');
-      this.importResponseVersions.set(key, data.updated_at);
+      const result=await this.staffApiRequest('/api/staff/reservations',{method:'POST',body:{action:'import-response',nbid:String(nbid),suite,response,version,isComplete}});
+      if(!result.updatedAt)throw new Error('A guest updated their form during import. Retry to fill remaining blank fields.');
+      this.importResponseVersions.set(key,result.updatedAt);
     },
 
     async renameBookingNbid(oldNbid, updatedBooking) {
@@ -377,11 +366,7 @@
       const newKey = String(updatedBooking.nbid);
 
       if (this.db) {
-        const { error } = await this.db.rpc('rename_booking_nbid', {
-          p_old_nbid: oldKey,
-          p_booking_data: updatedBooking
-        });
-        if (error) throw error;
+        await this.staffApiRequest('/api/staff/reservations',{method:'POST',body:{action:'save-booking',oldNbid:oldKey,booking:{...updatedBooking,nbid:newKey}}});
         return updatedBooking;
       }
       if (!this.isLocalDevelopment()) {
@@ -1455,6 +1440,18 @@
 
   // ── 8. Staff Dashboard ──
   // Payment state is distinct from completion of a guest's information form.
+  function isStaffAdmin() { return window.KishindoApp?.currentStaffRole==='admin'; }
+
+  function configureBookingStageControl(id,currentStage='Provisional') {
+    const select=document.getElementById(id);
+    if(!select)return;
+    const isCancelled=normalizeBookingStage(currentStage)==='Cancelled';
+    const option=select.querySelector?.('option[value="Cancelled"]');
+    if(option){option.disabled=!isStaffAdmin();option.hidden=!isStaffAdmin()&&!isCancelled;}
+    select.disabled=!isStaffAdmin()&&isCancelled;
+    select.value=normalizeBookingStage(currentStage);
+  }
+
   function normalizeBookingStage(value) {
     const status = String(value || "").trim().toLowerCase().replace(/[_-]+/g, " ");
     if (/cancel/.test(status)) return "Cancelled";
@@ -1607,6 +1604,7 @@
 
     const cancelBtn = document.getElementById('cancelBookingActionBtn');
     if (cancelBtn) {
+      cancelBtn.style.display=isStaffAdmin()?'inline-block':'none';
       if (booking.stage === 'Cancelled') {
         cancelBtn.textContent = '🔄 Restore Booking';
         cancelBtn.style.color = 'var(--brand-ochre)';
@@ -2439,7 +2437,7 @@ https://kishindowild.com/`;
     document.getElementById("eb_checkin").value = booking.checkIn || "";
     document.getElementById("eb_checkout").value = booking.checkOut || "";
     document.getElementById("eb_type").value = booking.bookingType || "Agent";
-    document.getElementById("eb_stage").value = normalizeBookingStage(booking.stage);
+    configureBookingStageControl("eb_stage",booking.stage);
     document.getElementById("eb_guests").value = booking.guestCount || 2;
     const extrasEl = document.getElementById("eb_extras");
     if (extrasEl) extrasEl.value = booking.extras || "";
@@ -2471,6 +2469,7 @@ https://kishindowild.com/`;
     });
 
     const cancelBtn = document.getElementById("eb_cancel_toggle_btn");
+    if(cancelBtn)cancelBtn.style.display=isStaffAdmin()?"inline-block":"none";
     if (booking.stage === "Cancelled") {
       cancelBtn.textContent = "🔄 Reactivate Booking";
       cancelBtn.className = "btn btn-outline btn-sm";
@@ -2500,6 +2499,10 @@ https://kishindowild.com/`;
     const booking = State.staffBookings.find(b => String(b.nbid) === String(originalNbid));
     if (!booking) return;
 
+    const proposedStage=normalizeBookingStage(document.getElementById("eb_stage").value);
+    if(!isStaffAdmin()&&(proposedStage==='Cancelled')!==(normalizeBookingStage(booking.stage)==='Cancelled')){
+      alert('Cancelling or restoring reservations is restricted to Administrators only.');return;
+    }
     const isNbidChanged = String(newNbid) !== String(originalNbid);
     if (isNbidChanged) {
       const collision = State.staffBookings.find(b => String(b.nbid) === String(newNbid));
@@ -2544,7 +2547,7 @@ https://kishindowild.com/`;
     booking.contactEmail = document.getElementById("eb_email").value.trim();
     booking.checkIn = document.getElementById("eb_checkin").value;
     booking.checkOut = document.getElementById("eb_checkout").value;
-    booking.stage = normalizeBookingStage(document.getElementById("eb_stage").value);
+    booking.stage = proposedStage;
     booking.guestCount = parseInt(document.getElementById("eb_guests").value, 10) || 2;
     const extrasEl = document.getElementById("eb_extras");
     if (extrasEl) booking.extras = extrasEl.value.trim();
@@ -2607,6 +2610,7 @@ https://kishindowild.com/`;
   }
 
   async function toggleCancelBooking() {
+    if(!isStaffAdmin()){alert('Cancelling or restoring reservations is restricted to Administrators only.');return;}
     const origEl = document.getElementById("eb_original_nbid");
     const nbid = (origEl && origEl.value) ? origEl.value : document.getElementById("eb_nbid").value;
     const booking = State.staffBookings.find(b => String(b.nbid) === String(nbid));
@@ -2630,13 +2634,15 @@ https://kishindowild.com/`;
 
     booking.updatedAt = now;
     booking.updatedBy = actorEmail;
-    await DataStore.saveBooking(booking);
+    try { await DataStore.saveBooking(booking); }
+    catch(error){alert(error?.message||'Reservation could not be updated.');await loadStaffDashboard();await openBookingDetail(booking.nbid);return;}
     await loadStaffDashboard();
     openBookingDetail(booking.nbid);
     closeEditBookingModal();
   }
 
   async function toggleCancelCurrentBooking() {
+    if(!isStaffAdmin()){alert('Cancelling or restoring reservations is restricted to Administrators only.');return;}
     const booking = State.staffBookings.find(b => String(b.nbid) === String(State.selectedBookingNBID));
     if (!booking) return;
 
@@ -2658,7 +2664,8 @@ https://kishindowild.com/`;
 
     booking.updatedAt = now;
     booking.updatedBy = actorEmail;
-    await DataStore.saveBooking(booking);
+    try { await DataStore.saveBooking(booking); }
+    catch(error){alert(error?.message||'Reservation could not be updated.');await loadStaffDashboard();await openBookingDetail(booking.nbid);return;}
     await loadStaffDashboard();
     openBookingDetail(booking.nbid);
   }
@@ -3159,6 +3166,7 @@ https://kishindowild.com/`;
   }
 
   function openNightsBridgeModal() {
+    if(!isStaffAdmin()){alert('NightsBridge imports are restricted to Administrators only.');return;}
     if (State.importInProgress) return;
     setImportStatus("");
     State.pendingImportMatrix = null;
@@ -3499,6 +3507,7 @@ https://kishindowild.com/`;
   }
 
   async function applyLinkedGuestSheet(parsedGuests, existingBookings, progress = () => {}) {
+    if(!isStaffAdmin())throw new Error("NightsBridge imports are restricted to Administrators only.");
     const { dataRows, nbidIdx, roomIdx, guestTypeIdx, customerNoIdx, countryIdx, dobIdx, emailIdx,
       phoneIdx, dietIdx, medIdx, interestsIdx, notesIdx, bedIdx, insuranceIdx, insuranceProviderIdx,
       insurancePolicyIdx, arrivalDetailsIdx, departureDetailsIdx } = parsedGuests;
@@ -3752,6 +3761,7 @@ https://kishindowild.com/`;
   }
 
   async function processNightsBridgeImport() {
+    if(!isStaffAdmin()){setImportStatus("NightsBridge imports are restricted to Administrators only.","error");alert("NightsBridge imports are restricted to Administrators only.");return;}
     if (State.clearInProgress || State.exportInProgress) { setImportStatus("Wait for the clear-bookings or export operation to finish.", "warning"); return; }
     if (State.importInProgress) return;
     State.importInProgress = true;
@@ -3765,6 +3775,7 @@ https://kishindowild.com/`;
     const report = message => { stage = message; setImportStatus(message); };
     report(stage);
     try {
+      await DataStore.authorizeImport();
       await runNightsBridgeImport(report);
     } catch (err) {
       console.error("[Kishindo] Import failed:", err);
@@ -4171,6 +4182,7 @@ Some earlier records may already have been saved. Correct the issue, then retry 
       document.getElementById('staffAuthTab').style.display = role === 'staff' ? 'block' : 'none';
     },
     openNewBookingModal() {
+      configureBookingStageControl('nb_stage','Provisional');
       document.getElementById('newBookingModal').classList.add('active');
     },
     closeNewBookingModal() {
@@ -4528,6 +4540,8 @@ Some earlier records may already have been saved. Correct the issue, then retry 
       if (logoutBtn) logoutBtn.style.display = 'inline-block';
 
       // Admin-only buttons visibility
+      const importBtn=document.getElementById("importNightsBridgeBtn");
+      if(importBtn)importBtn.style.display=isStaffAdmin()?"inline-flex":"none";
       const manageBtn = document.getElementById('manageTeamBtn');
       if (manageBtn) manageBtn.style.display = role === 'admin' ? 'inline-flex' : 'none';
       const clearDbBtn = document.getElementById('clearAllBookingsBtn');
@@ -4616,6 +4630,7 @@ Some earlier records may already have been saved. Correct the issue, then retry 
       const checkOut = document.getElementById('nb_checkout').value;
       const guests = parseInt(document.getElementById('nb_guests').value, 10) || 2;
       const stage = document.getElementById('nb_stage').value;
+      if(!isStaffAdmin()&&normalizeBookingStage(stage)==='Cancelled'){alert('Cancelling reservations is restricted to Administrators only.');return;}
       const extras = document.getElementById('nb_extras').value;
 
       if (!nbid || !contact || !checkIn || !checkOut) {
@@ -4711,6 +4726,7 @@ Some earlier records may already have been saved. Correct the issue, then retry 
       window.KishindoApp.currentStaffRole = null;
       window.KishindoApp.currentStaffEmail = null;
       window.KishindoApp.currentStaffName = null;
+      const importBtn=document.getElementById('importNightsBridgeBtn');if(importBtn)importBtn.style.display='none';
       if (DataStore.auth) {
         const { error } = await DataStore.auth.signOut();
         if (error) console.error('[Kishindo] Supabase sign-out failed:', error);

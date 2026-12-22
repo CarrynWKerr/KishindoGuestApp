@@ -20,6 +20,7 @@ function harness(options = {}) {
   h.DataStore.saveBooking = async b => { const i = bookings.findIndex(x=>x.nbid === b.nbid); if(i === -1) bookings.push(b); else bookings[i] = b; };
   h.DataStore.getResponse = async (nbid,suite) => responses.get(nbid+'_'+suite) || null;
   h.DataStore.saveResponse = async (nbid,suite,response,isComplete) => { responses.set(nbid+'_'+suite, {...response, Status: isComplete ? 'Complete' : 'Partial'}); };
+  h.appRole='admin';window.KishindoApp.currentStaffRole='admin';
   h.bookings = bookings; h.responses = responses; h.notices = notices; h.doc = doc; h.storage = storage; h.app = window.KishindoApp;
   return h;
 }
@@ -110,18 +111,19 @@ test('227-row import reports progress, batches reservation writes and merges arr
   const records = new Map();
   const batchSizes = [];
   let activeWrites = 0, highestConcurrency = 0;
-  h.DataStore.db = { from: table => ({
-    insert(rows) {
-      return { select: async () => {
-        batchSizes.push(rows.length);
-        for (const row of rows) {
-          assert.ok(!records.has(row.nbid),'existing record must never be inserted/upserted');
-          records.set(row.nbid, structuredClone(row.booking_data));
-        }
-        return {data:rows.map(row=>({nbid:row.nbid,updated_at:'version-1'})),error:null};
-      } };
+  h.DataStore.db = {};
+  h.DataStore.staffApiRequest=async(path,options)=>{
+    assert.equal(path,'/api/staff/reservations');
+    if(!options)return {ok:true};
+    const rows=options.body.bookings;
+    assert.equal(options.body.action,'import-insert');
+    batchSizes.push(rows.length);
+    for(const booking of rows){
+      assert.ok(!records.has(booking.nbid),'existing record must never be inserted/upserted');
+      records.set(booking.nbid,structuredClone(booking));
     }
-  }) };
+    return {rows:rows.map(b=>({nbid:b.nbid,updated_at:'version-1'}))};
+  };
   h.DataStore.getBookings = async () => Array.from(records.values(), value=>structuredClone(value));
   h.DataStore.getImportBookings = async () => {
     h.DataStore.importBookingVersions = new Map([...records.keys()].map(id=>[id,'version-1']));
@@ -163,7 +165,8 @@ test('database failure shows the actual error, restores controls and never displ
   const h=harness(), ui=installImportUI(h);
   h.State.pendingParsedColumns=h.detectNightsBridgeColumns([headers,sample]);
   h.DataStore.getImportBookings=async()=>{h.DataStore.importBookingVersions=new Map();return [];};
-  h.DataStore.db={from:()=>({insert:()=>({select:async()=>({error:{message:'permission denied for table bookings',code:'42501'}})})})};
+  h.DataStore.db={};
+  h.DataStore.staffApiRequest=async(path,options)=>{if(!options)return {ok:true};throw Object.assign(new Error('permission denied for table bookings'),{code:'42501'});};
   await h.processNightsBridgeImport();
   assert.equal(ui.status.dataset.kind,'error');
   assert.match(ui.status.textContent,/Saving 0 of 1 reservations/);
@@ -513,15 +516,15 @@ test('optimistic import writes fail rather than replacing a response or booking 
   const filters=[];
   h.DataStore.importBookingVersions=new Map([['1234','old-version']]);
   h.DataStore.importResponseVersions=new Map([[JSON.stringify(['1234','Tibo']),'old-response-version']]);
-  h.DataStore.db={from:table=>({update:()=>({
-    eq(key,val){filters.push([table,key,val]);return this;},
-    select(){return this;},
-    maybeSingle:async()=>({data:null,error:null})
-  })})};
+  h.DataStore.db={};
+  h.DataStore.staffApiRequest=async(path,options)=>{
+    filters.push(options.body);
+    throw new Error(options.body.action==='import-booking'?'A reservation changed during import.':'A guest updated their form during import.');
+  };
   await assert.rejects(h.DataStore.saveImportBooking({nbid:'1234'}),/changed during import/);
   await assert.rejects(h.DataStore.saveImportResponse('1234','Tibo',{},false),/updated their form during import/);
-  assert.ok(filters.some(([table,key,value])=>table==='bookings' && key==='updated_at' && value==='old-version'));
-  assert.ok(filters.some(([table,key,value])=>table==='responses' && key==='updated_at' && value==='old-response-version'));
+  assert.equal(filters[0].version,'old-version');
+  assert.equal(filters[1].version,'old-response-version');
 });
 
 test('partial anonymous linked row for Guest #2 never fills Guest #1 medical information', async () => {
@@ -1131,4 +1134,26 @@ test('exports preserve explicit non-applicability and reflect new outstanding fi
  assert.equal(table.rows[0][table.columns.indexOf('Suite Form Status')],'Partial');
  assert.equal(table.rows[0][table.columns.indexOf('Form / BookingAgency')],'N/A');
  assert.ok(table.rows[0][table.columns.indexOf('Outstanding Mandatory Fields')].includes('How you heard about Kishindo (or N/A)'));
+});
+
+test('anchor cannot open or execute either import or cancellation path, even when invoked directly', async()=>{
+ const h=harness(),ui=installImportUI(h);
+ h.app.currentStaffRole='anchor';
+ h.State.pendingParsedColumns=h.detectNightsBridgeColumns([headers,sample]);
+ h.State.selectedBookingNBID='87654321';
+ h.bookings.push({nbid:'87654321',stage:'Confirmed'});
+ h.State.staffBookings=h.bookings;
+ let writes=0;
+ h.DataStore.saveBooking=async()=>{writes++;};
+ h.app.openNightsBridgeModal();
+ await h.processNightsBridgeImport();
+ assert.equal(ui.status.dataset.kind,'error');
+ assert.match(ui.status.textContent,/Administrators only/);
+ await h.app.toggleCancelCurrentBooking();
+ await h.app.toggleCancelBooking();
+ assert.equal(h.bookings[0].stage,'Confirmed');
+ await assert.rejects(h.DataStore.saveImportBookings([]),/Administrators only/);
+ await assert.rejects(h.DataStore.saveImportResponse('87654321','Tibo',{},false),/Administrators only/);
+ assert.equal(writes,0);
+ assert.ok(h.notices.some(message=>/Cancelling or restoring.*Administrators/.test(message)));
 });

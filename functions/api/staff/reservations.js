@@ -1,0 +1,101 @@
+import { ApiError, assertSameOrigin, jsonResponse, parseJsonRequest } from '../../_shared/guest.js';
+import { requireStaff, requireAdmin } from '../../_shared/supabase.js';
+
+const isObject = value => value && typeof value === 'object' && !Array.isArray(value);
+const nbidOf = booking => typeof booking?.nbid === 'string' ? booking.nbid.trim() : '';
+const cancelled = booking => /cancel/i.test(String(booking?.stage || ''));
+const importHistory = booking => JSON.stringify((Array.isArray(booking?.auditLog) ? booking.auditLog : []).filter(entry => /nightsbridge|import/i.test(String(entry?.action || ''))));
+const assertBooking = booking => {
+  if (!isObject(booking) || !nbidOf(booking) || nbidOf(booking) !== booking.nbid ||
+      !Array.isArray(booking.suites)) throw new ApiError(400,'A valid reservation with NBID and suites is required.');
+};
+function importPermission(staffUser) {
+  if (staffUser.role !== 'admin') throw new ApiError(403,'NightsBridge imports are restricted to Administrators only.');
+}
+function requireVersion(version) {
+  if (typeof version !== 'string' || !version || !Number.isFinite(Date.parse(version))) throw new ApiError(400,'Missing or invalid record version. Refresh and retry.');
+}
+function dbError(error) {
+  const code = typeof error?.code === 'string' && /^[a-zA-Z0-9_]{1,40}$/.test(error.code) ? error.code : '';
+  if (code === '23505') throw new ApiError(409,'A reservation, suite PIN or guest response already exists. Refresh and retry.');
+  if (code === '42501') throw new ApiError(403,'The database denied this operation. Check staff permissions.');
+  if (code === '22007' || code === '22008') throw new ApiError(400,'A reservation date is invalid. Review the selected date columns.');
+  console.error('[reservations] database failure', code || 'unknown');
+  throw new ApiError(503,'Database operation failed'+(code?' (code '+code+')':'')+'. Refresh before retrying.');
+}
+function errorResponse(error) {
+  if (error instanceof ApiError) return jsonResponse({error:error.message},error.status);
+  console.error('[reservations] unexpected failure',error?.code || error?.name || 'unknown');
+  return jsonResponse({error:'The reservation service is temporarily unavailable. Refresh before retrying.'},503);
+}
+export async function onRequestGet({request,env}){
+  try {
+    assertSameOrigin(request);
+    await requireAdmin(request,env);
+    return jsonResponse({ok:true});
+  } catch(error){return errorResponse(error);}
+}
+export async function onRequestPost({request,env}){
+  try{
+    assertSameOrigin(request);
+    const {client,staffUser} = await requireStaff(request,env);
+    const input=await parseJsonRequest(request);
+    if(!isObject(input))throw new ApiError(400,'A reservation operation is required.');
+    const {action}=input;
+    if(action==='save-booking'){
+      const booking=input.booking;
+      assertBooking(booking);
+      const oldNbid=typeof input.oldNbid==='string'?input.oldNbid:booking.nbid;
+      const {data:old,error:readError}=await client.from('bookings').select('booking_data,updated_at').eq('nbid',oldNbid).maybeSingle();
+      if(readError)dbError(readError);
+      if(staffUser.role!=='admin'){
+        if(cancelled(booking)!==cancelled(old?.booking_data))throw new ApiError(403,'Cancelling or restoring reservations is restricted to Administrators only.');
+        if((booking.importedBy??null)!==(old?.booking_data?.importedBy??null)||importHistory(booking)!==importHistory(old?.booking_data))
+          throw new ApiError(403,'NightsBridge imports are restricted to Administrators only.');
+      }
+      if(!old){
+        if(oldNbid!==booking.nbid)throw new ApiError(409,'The original reservation no longer exists.');
+        const {error}=await client.from('bookings').insert({nbid:booking.nbid,booking_data:booking});
+        if(error)dbError(error);
+      }else{
+        const {data,error}=await client.from('bookings').update({nbid:booking.nbid,booking_data:booking})
+          .eq('nbid',oldNbid).eq('updated_at',old.updated_at).select('nbid').maybeSingle();
+        if(error)dbError(error);
+        if(!data)throw new ApiError(409,'The reservation changed while editing. Refresh and retry.');
+      }
+      return jsonResponse({ok:true});
+    }
+    importPermission(staffUser);
+    if(action==='import-insert'){
+      const {bookings}=input;
+      if(!Array.isArray(bookings)||!bookings.length||bookings.length>40)throw new ApiError(400,'Import a batch of 1 to 40 reservations.');
+      bookings.forEach(assertBooking);
+      const {data,error}=await client.from('bookings').insert(bookings.map(b=>({nbid:b.nbid,booking_data:b}))).select('nbid,updated_at');
+      if(error)dbError(error);
+      if(data?.length!==bookings.length)throw new ApiError(409,'Could not verify every new booking. Retry the import.');
+      return jsonResponse({rows:data});
+    }
+    if(action==='import-booking'){
+      const {booking,version}=input;assertBooking(booking);requireVersion(version);
+      const {data,error}=await client.from('bookings').update({booking_data:booking})
+        .eq('nbid',booking.nbid).eq('updated_at',version).select('updated_at').maybeSingle();
+      if(error)dbError(error);
+      if(!data)throw new ApiError(409,'A reservation changed during import. Retry to fill any fields that are still blank.');
+      return jsonResponse({updatedAt:data.updated_at});
+    }
+    if(action==='import-response'){
+      const {nbid,suite,response,version,isComplete}=input;
+      if(typeof nbid!=='string'||!nbid||typeof suite!=='string'||!suite||!isObject(response))throw new ApiError(400,'A valid suite and guest response are required.');
+      if(version!==null)requireVersion(version);
+      const updatedAt=new Date().toISOString(),status=isComplete===true?'Complete':'Partial';
+      const row={nbid,suite,status,updated_at:updatedAt,response_data:{...response,nbid,suite,Status:status,updatedAt}};
+      const base=client.from('responses');
+      const query=version===null?base.insert(row):base.update(row).eq('nbid',nbid).eq('suite',suite).eq('updated_at',version);
+      const {data,error}=await query.select('updated_at').maybeSingle();
+      if(error)dbError(error);
+      if(!data)throw new ApiError(409,'A guest updated their form during import. Retry to fill remaining blank fields.');
+      return jsonResponse({updatedAt:data.updated_at});
+    }
+    throw new ApiError(400,'Unknown reservation operation.');
+  }catch(error){return errorResponse(error);}
+}

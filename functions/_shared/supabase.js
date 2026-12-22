@@ -18,7 +18,7 @@ export function getBearerToken(request) {
   return match[1];
 }
 
-export async function requireAdmin(request, env) {
+export async function requireStaff(request, env) {
   const client = createSupabaseAdmin(env);
   const token = getBearerToken(request);
   const { data: { user }, error: authError } = await client.auth.getUser(token);
@@ -32,8 +32,14 @@ export async function requireAdmin(request, env) {
     .eq('id', user.id)
     .maybeSingle();
   if (roleError) throw roleError;
-  if (!staffUser || staffUser.role !== 'admin') {
-    throw new ApiError(403, 'Administrator access is required.');
+  if (!staffUser || !['admin','anchor'].includes(staffUser.role)) {
+    throw new ApiError(403, 'Staff access is required.');
   }
   return { client, user, staffUser };
+}
+
+export async function requireAdmin(request, env) {
+  const session = await requireStaff(request, env);
+  if (session.staffUser.role !== 'admin') throw new ApiError(403, 'Administrator access is required.');
+  return session;
 }
