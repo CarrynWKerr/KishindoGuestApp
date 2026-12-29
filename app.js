@@ -1839,8 +1839,8 @@
       lines.push(`  Full Payment (100%) Due:  ${paymentDueLabel(dates.balanceDue,today)}`);
       lines.push('  Full payment is required because the 45-day balance deadline '+(dates.balanceDue<=today?'has been reached or passed.':'falls on or before the normal deposit deadline.'));
     } else {
-      lines.push(`  Deposit (50%) Due:  ${paymentDueLabel(dates.depositDue,today)}  (14 days from date of booking)`);
-      lines.push(`  Final Balance Due:  ${paymentDueLabel(dates.balanceDue,today)}  (45 days prior to arrival)`);
+      lines.push(`  Deposit (25%) Due:  ${paymentDueLabel(dates.depositDue,today)}  (14 days from date of booking)`);
+      lines.push(`  Final Balance (75%) Due:  ${paymentDueLabel(dates.balanceDue,today)}  (45 days prior to arrival)`);
     }
     return lines.join('\n')+'\n\nPlease refer to the attached proforma invoice for full pricing and payment instructions.\n'+(dates.fullPaymentOnly?'This reservation will remain provisional until full payment has been received.':'This reservation will remain provisional until the deposit has been received.');
   }

@@ -1205,6 +1205,8 @@ test('payment dates use the local current date, 14 calendar days and 45 days bef
  assert.equal(h.kishindoToday(new Date('2026-12-28T22:05:00Z')),'2026-12-29');
  const example=h.paymentDates({bookingDate:'2026-12-29',checkIn:'2027-04-01'},'2026-12-29');
  assert.equal(example.depositDue,'2027-01-12');assert.equal(example.balanceDue,'2027-02-15');
+ const normal=h.provisionalPaymentSchedule({bookingDate:'2026-12-29',checkIn:'2027-04-01'},'2026-12-29');
+ assert.match(normal,/Deposit \(25%\) Due: +12 January 2027/);assert.match(normal,/Final Balance \(75%\) Due: +15 February 2027/);assert.doesNotMatch(normal,/Deposit \(50%\)|Full Payment/);
  const sameDay=h.paymentDates({bookingDate:'2026-12-29',checkIn:'2027-02-26'},'2026-12-29');
  assert.equal(sameDay.depositDue,'');assert.equal(sameDay.balanceDue,'2027-01-12');assert.equal(sameDay.fullPaymentOnly,true);
  const dueEarlier=h.provisionalPaymentSchedule({bookingDate:'2026-12-29',checkIn:'2027-02-18',depositDue:'2026-12-29',balanceDue:'2027-12-25'},'2026-12-29');
