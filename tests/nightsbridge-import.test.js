@@ -9,7 +9,7 @@ function harness(options = {}) {
   const doc = { addEventListener() {}, getElementById: () => null };
   const window = { location: { hostname: 'localhost', origin: 'https://test.example', pathname: '/admin' },scrollTo(){} };
   const source = readFileSync(new URL('../common/completion.js', import.meta.url), 'utf8') + "\n" + readFileSync(new URL('../app.js', import.meta.url), 'utf8').replace(/\}\)\(\);\s*$/, `
-    window.__test = { detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview, buildOperationsSummary, renderRoomingDetailCards, renderBookingOutstanding, scheduleGuestAutosave, runGuestAutosave, buildImportRoster, resetGuestFormFields, syncInterestChoices, syncSelfDriveField, fillImportField, fillMissingStay, generatePin, suitePinInventory, allocateSuitePins, duplicateSuitePinGroups, buildFullExport, createFullExportWorkbook, downloadJSON };
+    window.__test = { detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview, paymentDates, provisionalPaymentSchedule, kishindoToday, buildOperationsSummary, renderRoomingDetailCards, renderBookingOutstanding, syncStaffOccupancy, scheduleGuestAutosave, runGuestAutosave, buildImportRoster, resetGuestFormFields, syncInterestChoices, syncSelfDriveField, fillImportField, fillMissingStay, generatePin, suitePinInventory, allocateSuitePins, duplicateSuitePinGroups, buildFullExport, createFullExportWorkbook, downloadJSON };
     loadStaffDashboard = async () => { State.staffBookings = await DataStore.getBookings(); };
     closeNightsBridgeModal = () => {};
   })();`);
@@ -778,7 +778,7 @@ test('Excel DOB serials before 2000 import as dates of birth without overwriting
  assert.equal(h.responses.get('87654321_Tibo').Guest1DOB,'1967-09-07');
 });
 
-test('staff detail and operations report identify outstanding fields and per-guest safety details',()=>{
+test('staff detail identifies outstanding fields while the operations report contains actual notes only',()=>{
  const h=harness(),b={nbid:'87654321',checkIn:'2027-01-01',checkOut:'2027-01-03',guestCount:2,suites:[{name:'Tibo',guestCount:2,status:'Complete',bedConfig:'King Bed'}]};
  const r={nbid:b.nbid,suite:'Tibo',Status:'Complete',Guest1FullName:'Example Guest',Guest1HasMed:'Yes',Guest1MedicalConditions:'Example allergy',Guest1HasDiet:'Yes',Guest1DietaryRequirements:'Example diet',Guest2FullName:'Other Guest',RoomConfiguration:'Twin Beds'};
  const el={innerHTML:''};h.doc.getElementById=()=>el;
@@ -790,7 +790,7 @@ test('staff detail and operations report identify outstanding fields and per-gue
  const summary=h.buildOperationsSummary(b,[r]);
  assert.match(summary,/Example Guest - Example allergy/);
  assert.match(summary,/Example Guest - Example diet/);
- assert.match(summary,/Other Guest - medical declaration\/details outstanding/);
+ assert.doesNotMatch(summary,/outstanding|Guest 2: date of birth|Guest 2: nationality/i);
  assert.match(summary,/Tibo - Twin Beds/);
  const {tables}=h.buildFullExport({bookings:[{nbid:b.nbid,booking_data:b}],responses:[{nbid:b.nbid,suite:'Tibo',status:'Complete',response_data:r}]});
  const table=tables.find(t=>t.name==='Suites & All Form Fields');
@@ -1177,4 +1177,76 @@ test('single-suite import preserves explicit adult and child totals and day-bed 
  h.State.pendingGuestParsedColumns={nbidIdx:0,dataRows:[]};
  await h.processNightsBridgeImport();const b=h.bookings[0];
  assert.equal(b.suites[0].guestCount,4);assert.equal(b.suites[0].adultCount,2);assert.equal(b.suites[0].childCount,2);assert.equal(b.suites[0].extraBedCount,2);
+});
+
+
+test('copyable lodge handover has TBC rather than outstanding lists or an unverified no-needs declaration',()=>{
+ const h=harness(), b={nbid:'87654321',contactName:'Example Guest',guestCount:4,suites:[{name:'Ussuri',guestCount:4,adultCount:2,childCount:2,bedConfig:'King Bed'}]};
+ const r={suite:'Ussuri',Guest1FullName:'Example Guest',Guest1DietaryRequirements:'TBC',Guest1MedicalConditions:'Pending'};
+ let report=h.buildOperationsSummary(b,[r]);
+ assert.match(report,/Ussuri - King Bed \+ 2 day beds/);
+ assert.match(report,/Dietary Notes:\n  TBC/);
+ assert.match(report,/Allergies or Medical Notes:\n  TBC/);
+ assert.doesNotMatch(report,/outstanding|Guest [234] -/i);
+ for(let i=1;i<=4;i++){r[`Guest${i}HasDiet`]='No';r[`Guest${i}HasMed`]='No';}
+ report=h.buildOperationsSummary(b,[r]);
+ assert.match(report,/Dietary Notes:\n  None declared/);
+ assert.match(report,/Allergies or Medical Notes:\n  None declared/);
+ r.Guest3HasDiet='Yes';r.Guest3DietaryRequirements='Gluten free';r.Guest4HasMed='Yes';r.Guest4MedicalConditions='Example allergy';
+ report=h.buildOperationsSummary(b,[r]);
+ assert.match(report,/Ussuri Guest 3 - Gluten free/);
+ assert.match(report,/Ussuri Guest 4 - Example allergy/);
+ assert.doesNotMatch(report,/outstanding/i);
+});
+
+
+test('payment dates use the local current date, 14 calendar days and 45 days before check-in',()=>{
+ const h=harness();
+ assert.equal(h.kishindoToday(new Date('2026-12-28T22:05:00Z')),'2026-12-29');
+ const example=h.paymentDates({bookingDate:'2026-12-29',checkIn:'2027-04-01'},'2026-12-29');
+ assert.equal(example.depositDue,'2027-01-12');assert.equal(example.balanceDue,'2027-02-15');
+ const sameDay=h.paymentDates({bookingDate:'2026-12-29',checkIn:'2027-02-26'},'2026-12-29');
+ assert.equal(sameDay.depositDue,'');assert.equal(sameDay.balanceDue,'2027-01-12');assert.equal(sameDay.fullPaymentOnly,true);
+ const dueEarlier=h.provisionalPaymentSchedule({bookingDate:'2026-12-29',checkIn:'2027-02-18',depositDue:'2026-12-29',balanceDue:'2027-12-25'},'2026-12-29');
+ assert.match(dueEarlier,/Full Payment \(100%\) Due: +4 January 2027/);assert.doesNotMatch(dueEarlier,/Deposit \(|21 days|25 December 2027/);
+ const overdue=h.provisionalPaymentSchedule({bookingDate:'2026-12-29',checkIn:'2027-01-05'},'2026-12-29');
+ assert.match(overdue,/Full Payment \(100%\) Due: +Immediately/);assert.doesNotMatch(overdue,/Deposit \(/);
+ const overdueOld=h.provisionalPaymentSchedule({bookingDate:'2026-08-15',checkIn:'2027-01-05'},'2026-12-29');
+ assert.match(overdueOld,/Full Payment \(100%\) Due: +Immediately/);assert.doesNotMatch(overdueOld,/Deposit \(/);
+ const known=h.paymentDates({createdAt:'2026-12-01T00:00:00Z',checkIn:'2027-04-01'},'2026-12-29');
+ assert.equal(known.depositDue,'2026-12-15');
+ const imported=h.paymentDates({createdAt:'2026-12-01T00:00:00Z',importedBy:'test',checkIn:'2027-04-01'},'2026-12-29');
+ assert.equal(imported.depositDue,'2027-01-12');
+});
+
+test('master import maps the actual booking date and calculates both payment deadlines without overwriting saved dates',async()=>{
+ const h=harness();const row=[...sample,'2026-12-29'];
+ h.State.pendingParsedColumns=h.detectNightsBridgeColumns([[...headers,'Date of booking'],row]);
+ assert.equal(h.State.pendingParsedColumns.bookingDateIdx,headers.length);
+ await h.processNightsBridgeImport();
+ assert.equal(h.bookings[0].bookingDate,'2026-12-29');assert.equal(h.bookings[0].depositDue,'2027-01-12');assert.equal(h.bookings[0].balanceDue,'2027-11-14');
+ const next=[...row];next[next.length-1]='2026-12-30';
+ h.State.pendingParsedColumns=h.detectNightsBridgeColumns([[...headers,'Date of booking'],next]);await h.processNightsBridgeImport();
+ assert.equal(h.bookings[0].bookingDate,'2026-12-29');assert.equal(h.bookings[0].depositDue,'2027-01-12');
+});
+
+
+test('staff suite allocation shows a read-only day-bed field for Tibo and Ussuri only',()=>{
+ const h=harness();
+ for(const prefix of ['nb','eb']){
+   const elements={};
+   for(let i=1;i<=4;i++)for(const key of ['suite','occupancy','pax','adults','children','daybeds','extra_bed','extra_bed_label','capacity_warning'])elements[`${prefix}_${key}_${i}`]={value:'',hidden:false};
+   elements[prefix+'_guests']={value:0};h.doc.getElementById=id=>elements[id]||null;
+   for(const [i,name,pax] of [[1,'Tibo',4],[2,'Ussuri',3],[3,'Zaria',2],[4,'Guide',2]]){elements[`${prefix}_suite_${i}`].value=name;elements[`${prefix}_pax_${i}`].value=pax;}
+   h.syncStaffOccupancy(prefix);
+   assert.equal(elements[`${prefix}_daybeds_1`].value,'2 day beds (fixed)');assert.equal(elements[`${prefix}_extra_bed_1`].hidden,false);
+   assert.equal(elements[`${prefix}_daybeds_2`].value,'1 day bed (fixed)');assert.equal(elements[`${prefix}_extra_bed_2`].hidden,false);
+   assert.equal(elements[`${prefix}_extra_bed_3`].hidden,true);assert.equal(elements[`${prefix}_extra_bed_4`].hidden,true);
+   elements[`${prefix}_pax_3`].value=4;h.syncStaffOccupancy(prefix);assert.equal(elements[`${prefix}_capacity_warning_3`].hidden,false);assert.equal(elements[`${prefix}_extra_bed_3`].hidden,true);
+   elements[`${prefix}_suite_1`].value='';h.syncStaffOccupancy(prefix);assert.equal(elements[`${prefix}_occupancy_1`].hidden,true);assert.equal(elements[`${prefix}_extra_bed_1`].hidden,true);
+ }
+ for(const file of ['admin.html','administrator.html','staff.html']){
+   const html=readFileSync(new URL('../'+file,import.meta.url),'utf8');
+   for(const prefix of ['nb','eb'])for(let i=1;i<=4;i++)assert.match(html,new RegExp(`id="${prefix}_daybeds_${i}" type="text" readonly`));
+ }
 });

@@ -1731,6 +1731,8 @@
     const nats = [];
     const dietNotes = [];
     const medNotes = [];
+    let dietUnconfirmed = false, medUnconfirmed = false;
+    const isActualNote = value => typeof value === 'string' && value.trim() && !/^(?:none(?: declared)?|no|nil|n\s*\/?\s*a|not applicable|tbc|tbd|pending|unknown|not (?:yet )?(?:confirmed|provided|known)|to be (?:confirmed|advised|determined)|[-—])$/i.test(value.trim());
 
     for(const suite of booking.suites||[]){
       const r=responses.find(row=>row.suite===suite.name)||{};
@@ -1741,12 +1743,12 @@
         if(name)guests.push(name);
         if(nat)nats.push(nat);
         const diet=r[`Guest${i}DietaryRequirements`],med=r[`Guest${i}MedicalConditions`];
-        if(diet && !/^(none(?: declared)?|no|nil)$/i.test(String(diet).trim()))dietNotes.push(`${label} - ${diet}`);
-        if(med && !/^(none(?: declared)?|no|nil)$/i.test(String(med).trim()))medNotes.push(`${label} - ${med}`);
-        const dietMissing=completion.outstanding.some(item=>item.guest===i&&item.section==='sec-diet');
-        const medMissing=completion.outstanding.some(item=>item.guest===i&&item.section==='sec-med');
-        if(dietMissing)dietNotes.push(`${label} - dietary declaration/details outstanding`);
-        if(medMissing)medNotes.push(`${label} - medical declaration/details outstanding`);
+        if(isActualNote(diet))dietNotes.push(`${label} - ${diet.trim()}`);
+        if(isActualNote(med))medNotes.push(`${label} - ${med.trim()}`);
+        // The copyable lodge handover contains actual notes, not a checklist.
+        // Never imply that no needs exist if the declarations are unanswered.
+        if(!/^no$/i.test(String(r[`Guest${i}HasDiet`]??'').trim()) && !isActualNote(diet))dietUnconfirmed=true;
+        if(!/^no$/i.test(String(r[`Guest${i}HasMed`]??'').trim()) && !isActualNote(med))medUnconfirmed=true;
       }
     }
 
@@ -1791,22 +1793,56 @@
     if (dietNotes.length) {
       dietNotes.forEach(d => lines.push(`  ${d}`));
     } else {
-      lines.push(`  None declared`);
+      lines.push(`  ${dietUnconfirmed || !(booking.suites||[]).length ? 'TBC' : 'None declared'}`);
     }
 
     lines.push(`- Allergies or Medical Notes:`);
     if (medNotes.length) {
       medNotes.forEach(m => lines.push(`  ${m}`));
     } else {
-      lines.push(`  None declared`);
-    }
-
-    lines.push('- Outstanding mandatory information:');
-    for(const suite of booking.suites||[]){
-      const completion=evaluateSuiteCompletion(booking,suite,responses.find(r=>r.suite===suite.name));
-      lines.push(`  ${suite.name}: ${completion.status}${completion.outstanding.length?' — '+completion.outstanding.map(item=>item.label).join('; '):''}`);
+      lines.push(`  ${medUnconfirmed || !(booking.suites||[]).length ? 'TBC' : 'None declared'}`);
     }
     return lines.join('\n');
+  }
+
+  function kishindoToday(now = new Date()) {
+    const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Johannesburg',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);
+    const part=type=>parts.find(p=>p.type===type)?.value;
+    return `${part('year')}-${part('month')}-${part('day')}`;
+  }
+  function shiftPaymentDate(date, days) {
+    if(!date)return '';
+    return new Date(new Date(date+'T00:00:00Z').getTime()+days*86400000).toISOString().slice(0,10);
+  }
+  function knownBookingDate(booking) {
+    // An import timestamp is not necessarily the original reservation date.
+    return strictImportDate(booking.bookingDate) || (!booking.importedBy ? strictImportDate(booking.createdAt) : '');
+  }
+  function paymentDates(booking, today = kishindoToday()) {
+    const booked=knownBookingDate(booking)||today;
+    const balanceDue=shiftPaymentDate(strictImportDate(booking.checkIn),-45);
+    const normalDeposit=shiftPaymentDate(booked,14);
+    const fullPaymentOnly=Boolean(balanceDue && (balanceDue<=normalDeposit || balanceDue<=today));
+    return {booked,balanceDue,normalDeposit,fullPaymentOnly,depositDue:fullPaymentOnly?'':normalDeposit,today};
+  }
+  function paymentDueLabel(date,today) {
+    if(!date)return 'TBC';
+    if(date<today)return `Immediately (${formatDate(date)} deadline has passed)`;
+    if(date===today)return `${formatDate(date)} (today)`;
+    return formatDate(date);
+  }
+  // Do not copy old stored placeholder dates into a guest-facing email.
+  function provisionalPaymentSchedule(booking,today=kishindoToday()) {
+    const dates=paymentDates(booking,today);
+    const lines=['PAYMENT SCHEDULE','━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'];
+    if(dates.fullPaymentOnly) {
+      lines.push(`  Full Payment (100%) Due:  ${paymentDueLabel(dates.balanceDue,today)}`);
+      lines.push('  Full payment is required because the 45-day balance deadline '+(dates.balanceDue<=today?'has been reached or passed.':'falls on or before the normal deposit deadline.'));
+    } else {
+      lines.push(`  Deposit (50%) Due:  ${paymentDueLabel(dates.depositDue,today)}  (14 days from date of booking)`);
+      lines.push(`  Final Balance Due:  ${paymentDueLabel(dates.balanceDue,today)}  (45 days prior to arrival)`);
+    }
+    return lines.join('\n')+'\n\nPlease refer to the attached proforma invoice for full pricing and payment instructions.\n'+(dates.fullPaymentOnly?'This reservation will remain provisional until full payment has been received.':'This reservation will remain provisional until the deposit has been received.');
   }
 
   function updateEmailPreview(booking, stage) {
@@ -1841,6 +1877,7 @@ https://kishindowild.com/`;
     let greeting = '';
     let statusTitle = '';
     let paymentSchedule = '';
+    const deadlines=paymentDates(booking);
 
     const suitePins = (booking.suites || []).map(s => `  ${s.name} — PIN:  ${s.pin}`).join('\n');
     const roomsList = (booking.suites || []).map(s => s.name).join(', ');
@@ -1851,13 +1888,7 @@ https://kishindowild.com/`;
         ? `Dear ${recipientName},\n\nThank you for your enquiry. We currently have availability for the requested dates and I have placed the following provisional reservation on hold for your guests:`
         : `Dear ${recipientName},\n\nThank you for choosing Kishindo Conservation Reserve. We are delighted to confirm that your provisional wilderness reservation is on hold as per the following details:`;
       statusTitle = 'PROVISIONAL RESERVATION DETAILS (AWAITING DEPOSIT)';
-      paymentSchedule = `PAYMENT SCHEDULE
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-  Deposit (50%) Due:  ${formatDate(booking.depositDue)}  (due within 14 days of booking, 21 days at most)
-  Final Balance Due:  ${formatDate(booking.balanceDue)}  (due 45 days prior to arrival)
-
-Please refer to the attached proforma invoice for full pricing and payment instructions.
-This reservation will remain provisional until the deposit has been received.`;
+      paymentSchedule = provisionalPaymentSchedule(booking,deadlines.today);
     } else if (stage === 'confirmed' || stage === 'post') {
       greeting = isAgent
         ? `Dear ${recipientName},\n\nThank you — we have safely received the deposit. I am delighted to confirm that the reservation for your guests at Kishindo Conservation Reserve is now fully confirmed:`
@@ -1866,7 +1897,7 @@ This reservation will remain provisional until the deposit has been received.`;
       paymentSchedule = `BALANCE SCHEDULE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   Deposit Status:     RECEIVED & CONFIRMED
-  Final Balance Due:  ${formatDate(booking.balanceDue)}  (due 45 days prior to arrival)
+  Final Balance Due:  ${paymentDueLabel(deadlines.balanceDue,deadlines.today)}  (due 45 days prior to arrival)
 
 Please refer to your proforma invoice for settlement balance and payment details.`;
     } else if (stage === 'outstanding') {
@@ -1877,7 +1908,7 @@ Please refer to your proforma invoice for settlement balance and payment details
       paymentSchedule = `BALANCE SCHEDULE
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   Account Status:     OUTSTANDING BALANCE
-  Final Balance Due:  ${formatDate(booking.balanceDue)}
+  Final Balance Due:  ${paymentDueLabel(deadlines.balanceDue,deadlines.today)}
 
 Please refer to the latest invoice for the amount outstanding and payment instructions.`;
     } else { // Fully paid
@@ -2122,7 +2153,7 @@ https://kishindowild.com/`;
   // from the stored records instead of being silently dropped by a fixed list.
   const EXPORT_BOOKING_KEYS = [
     'nbid','customerNumber','bookingType','stage','contactName','contactPrefix','contactFirstName','contactSurname','contactEmail',
-    'agentName','agentEmail','checkIn','lastNight','checkOut','nights','guestCount','extras','depositDue','balanceDue','notes',
+    'agentName','agentEmail','bookingDate','checkIn','lastNight','checkOut','nights','guestCount','extras','depositDue','balanceDue','notes',
     'createdAt','createdBy','importedBy','updatedAt','updatedBy','cancelledAt','cancelledBy','restoredBy','auditLog'
   ];
   const EXPORT_SUITE_KEYS = ['name','pin','guestCount','adultCount','childCount','bedConfig','extraBedCount','status'];
@@ -2442,12 +2473,16 @@ https://kishindowild.com/`;
       const name=el('suite')?.value;
       if(!el('occupancy'))continue;
       el('occupancy').hidden=!name;
-      if(!name)continue;
+      if(!name){if(el('extra_bed'))el('extra_bed').hidden=true;continue;}
       const capacity=suiteCapacity(name),pax=el('pax');
       pax.max=capacity;el('adults').max=capacity;el('children').max=capacity;
       const n=Number(pax.value)||0;total+=n;
-      const extra=Math.max(0,n-2);
-      el('daybeds').textContent=n>capacity?'Capacity exceeded — review guest count.':extra?extra+' additional day '+(extra===1?'bed':'beds')+' (fixed)':'No additional day beds';
+      const extra=capacity>=4 ? Math.max(0,Math.min(n,capacity)-2) : 0;
+      const extraBed=el('extra_bed'), extraLabel=el('extra_bed_label'), warning=el('capacity_warning');
+      if(extraBed)extraBed.hidden=extra===0;
+      if(extraLabel)extraLabel.textContent=extra===1?'Additional bed (guest 3)':'Additional beds (guests 3–4)';
+      if(el('daybeds'))el('daybeds').value=extra===1?'1 day bed (fixed)':extra===2?'2 day beds (fixed)':'';
+      if(warning)warning.hidden=n<=capacity;
     }
     const totalEl=document.getElementById(prefix+'_guests');if(totalEl)totalEl.value=total;
   }
@@ -2506,10 +2541,19 @@ https://kishindowild.com/`;
     document.getElementById("eb_guests").value = booking.guestCount || 2;
     const extrasEl = document.getElementById("eb_extras");
     if (extrasEl) extrasEl.value = booking.extras || "";
-    const depEl = document.getElementById("eb_deposit_due");
-    if (depEl) depEl.value = booking.depositDue || "";
-    const balEl = document.getElementById("eb_balance_due");
-    if (balEl) balEl.value = booking.balanceDue || "";
+    const bookedEl=document.getElementById('eb_booking_date');
+    if(bookedEl){bookedEl.value=knownBookingDate(booking);bookedEl.max=kishindoToday();}
+    const refreshDeadlines=()=>{
+      const deadlines=paymentDates({bookingDate:bookedEl?.value,checkIn:document.getElementById('eb_checkin').value});
+      const depEl=document.getElementById('eb_deposit_due'),balEl=document.getElementById('eb_balance_due');
+      if(depEl)depEl.value=deadlines.depositDue;
+      if(balEl)balEl.value=deadlines.balanceDue;
+      const note=document.getElementById('eb_payment_note');
+      if(note)note.textContent=(!bookedEl?.value?'Original booking date unavailable: current date used in the payment preview. ':'')+(deadlines.fullPaymentOnly?'Full payment only: the balance deadline is due, overdue, or on or before the normal deposit deadline.':'Deposit 14 days after booking; balance 45 days before arrival.');
+    };
+    if(bookedEl)bookedEl.onchange=refreshDeadlines;
+    document.getElementById('eb_checkin').onchange=refreshDeadlines;
+    refreshDeadlines();
     const notesEl = document.getElementById("eb_notes");
     if (notesEl) notesEl.value = booking.notes || "";
 
@@ -2565,6 +2609,9 @@ https://kishindowild.com/`;
     const booking = State.staffBookings.find(b => String(b.nbid) === String(originalNbid));
     if (!booking) return;
 
+    const enteredBookingDate=strictImportDate(document.getElementById('eb_booking_date')?.value);
+    if(enteredBookingDate>kishindoToday()){alert('Booking date cannot be in the future.');return;}
+    const originalBookingDate=knownBookingDate(booking), originalCheckIn=booking.checkIn;
     const proposedStage=normalizeBookingStage(document.getElementById("eb_stage").value);
     if(!isStaffAdmin()&&(proposedStage==='Cancelled')!==(normalizeBookingStage(booking.stage)==='Cancelled')){
       alert('Cancelling or restoring reservations is restricted to Administrators only.');return;
@@ -2619,10 +2666,12 @@ https://kishindowild.com/`;
     if(newSuites.every(s=>Number.isInteger(s.adultCount)&&Number.isInteger(s.childCount))){booking.adultCount=newSuites.reduce((n,s)=>n+s.adultCount,0);booking.childCount=newSuites.reduce((n,s)=>n+s.childCount,0);}
     const extrasEl = document.getElementById("eb_extras");
     if (extrasEl) booking.extras = extrasEl.value.trim();
-    const depEl = document.getElementById("eb_deposit_due");
-    if (depEl) booking.depositDue = depEl.value;
-    const balEl = document.getElementById("eb_balance_due");
-    if (balEl) booking.balanceDue = balEl.value;
+    if(enteredBookingDate&&enteredBookingDate!==originalBookingDate)booking.bookingDate=enteredBookingDate;
+    if((enteredBookingDate&&enteredBookingDate!==originalBookingDate)||booking.checkIn!==originalCheckIn){
+      const deadlines=paymentDates(booking);
+      booking.depositDue=deadlines.depositDue;
+      booking.balanceDue=deadlines.balanceDue;
+    }
     const notesEl = document.getElementById("eb_notes");
     if (notesEl) booking.notes = notesEl.value.trim();
 
@@ -3060,6 +3109,7 @@ https://kishindowild.com/`;
     const checkinIdx = findCol(["checkindate", "arrivaldate", "arrivedate", "startdate", "fromdate", "checkin", "arrival"], excludeDate);
     const checkoutIdx = findCol(["checkoutdate", "departuredate", "depdate", "deptdate", "departdate", "enddate", "todate", "leavingdate", "outdate", "dateout", "stayend", "checkout", "departure"], /lastnight|deposit|total|amount|paid|cost|price|balance|rate|time|fee|levy|discount|details|information|notes|flight|transport|transfer|method|location|airport/i);
     const lastNightIdx = findCol(["lastnightdate", "lastnight", "laststayednight", "finalnight"], excludeDate);
+    const bookingDateIdx = findCol(["bookingdate","reservationdate","datebooked","bookedon","dateofbooking","bookingcreateddate","reservationcreateddate"], excludeDate);
 
     // 5. Room / Accommodation (Prefer specific Room/Unit name e.g. "Ussuri Suite (Room 2)" before generic Room Type package descriptions)
     let roomIdx = findCol(
@@ -3087,7 +3137,7 @@ https://kishindowild.com/`;
     const dataRows = matrix.slice(bestRowIdx + 1).filter(r => Array.isArray(r) && r.some(c => String(c ?? "").trim() !== ""));
     return restoreImportMapping({
       headerRowIdx: bestRowIdx, headerSignature, rawHeaders, dataRows,
-      nbidIdx, customerNoIdx, emailIdx, checkinIdx, checkoutIdx, lastNightIdx,
+      nbidIdx, customerNoIdx, emailIdx, bookingDateIdx, checkinIdx, checkoutIdx, lastNightIdx,
       roomIdx, guestNumIdx, guestTypeIdx, totalPaxIdx, adultsIdx, childrenIdx, genericPaxIdx,
       statusIdx, agentIdx, agentEmailIdx, agentRefIdx, ...guestFields
     }, "kishindo_nb_col_map_v2");
@@ -3178,6 +3228,7 @@ https://kishindowild.com/`;
         <div><strong>NBID (Booking ID):</strong><br>${makeSelect("nbidIdx", parsed.nbidIdx)}</div>
         ${IMPORT_DETAIL_FIELDS.map(([label, key]) => `<div><strong>${label}:</strong><br>${makeSelect(key, parsed[key])}</div>`).join("")}
         <div><strong>Customer / Client No:</strong><br>${makeSelect("customerNoIdx", parsed.customerNoIdx)}</div>
+        <div><strong>Booking Date:</strong><br>${makeSelect("bookingDateIdx", parsed.bookingDateIdx, true)}</div>
         <div><strong>Check-In Date:</strong><br>${makeSelect("checkinIdx", parsed.checkinIdx, true)}</div>
         <div><strong>Last Night:</strong><br>${makeSelect("lastNightIdx", parsed.lastNightIdx, true)}<small style="display:block;">Check-out = Last Night + 1 day</small></div>
         <div><strong>Check-Out Date:</strong><br>${makeSelect("checkoutIdx", parsed.checkoutIdx, true)}<small style="display:block;">Used when Last Night is blank</small></div>
@@ -3972,6 +4023,8 @@ Some earlier records may already have been saved. Correct the issue, then retry 
         const existingBooking = existingBookings.find(b => String(b.nbid) === String(nbid));
         if (!stay && !existingBooking) { invalidStayRows++; continue; }
         const { checkIn, checkOut, lastNight, nights } = stay || {};
+        const sourceBookingDate=strictImportDate(importCell(cols,parsedMaster.bookingDateIdx));
+        const bookingDate=sourceBookingDate&&sourceBookingDate<=kishindoToday()?sourceBookingDate:'';
         eligibleMasterRows.push(cols);
 
         const batchKey = `${nbid}_${suiteName.toLowerCase()}`;
@@ -4025,6 +4078,7 @@ Some earlier records may already have been saved. Correct the issue, then retry 
           if (!Array.isArray(existingBooking.suites)) existingBooking.suites = [];
           let changed = fillMissingStay(existingBooking, stay);
           const fill = (obj, field, value) => { changed = fillImportField(obj, field, value) || changed; };
+          if(bookingDate)fill(existingBooking, "bookingDate", bookingDate);
           fill(existingBooking, "customerNumber", customerNumber);
           fill(existingBooking, "contactEmail", contactEmail);
           if (rawStatus) fill(existingBooking, "stage", stage);
@@ -4094,8 +4148,9 @@ Some earlier records may already have been saved. Correct the issue, then retry 
           ...(!multiSuite?suiteTypes:{}),
           suites,
           extras: "Conservation levies",
-          depositDue: new Date().toISOString().split("T")[0],
-          balanceDue: checkIn,
+          ...(bookingDate?{bookingDate}:{}),
+          depositDue: paymentDates({bookingDate,checkIn},kishindoToday()).depositDue,
+          balanceDue: paymentDates({bookingDate,checkIn},kishindoToday()).balanceDue,
           notes: notesParts.join(" · "),
           createdBy: actorEmail,
           importedBy: actorEmail,
@@ -4258,6 +4313,8 @@ Some earlier records may already have been saved. Correct the issue, then retry 
     },
     openNewBookingModal() {
       configureBookingStageControl('nb_stage','Provisional');
+      const bookedOn=document.getElementById('nb_booking_date');
+      if(bookedOn){bookedOn.value=kishindoToday();bookedOn.max=kishindoToday();}
       setupStaffOccupancy('nb');
       document.getElementById('newBookingModal').classList.add('active');
     },
@@ -4737,13 +4794,9 @@ Some earlier records may already have been saved. Correct the issue, then retry 
       const coDate = new Date(checkOut);
       const nights = Math.max(1, Math.round((coDate - ciDate) / (1000 * 60 * 60 * 24)));
       
-      // Deposit due within 14 days of booking (21 days at most)
-      const depDate = new Date();
-      depDate.setDate(depDate.getDate() + 14);
-      
-      // Balance due 45 days before arrival
-      const balDate = new Date(ciDate);
-      balDate.setDate(balDate.getDate() - 45);
+      const bookingDate=strictImportDate(document.getElementById('nb_booking_date')?.value)||kishindoToday();
+      if(bookingDate>kishindoToday()){alert('Booking date cannot be in the future.');return;}
+      const deadlines=paymentDates({bookingDate,checkIn});
 
       const actorEmail = window.KishindoApp.currentStaffEmail || 'system';
       const now = new Date().toISOString();
@@ -4763,8 +4816,9 @@ Some earlier records may already have been saved. Correct the issue, then retry 
         guestCount: guests,
         suites,
         extras,
-        depositDue: depDate.toISOString().split('T')[0],
-        balanceDue: balDate.toISOString().split('T')[0],
+        bookingDate,
+        depositDue: deadlines.depositDue,
+        balanceDue: deadlines.balanceDue,
         createdBy: actorEmail,
         updatedBy: actorEmail,
         createdAt: now,

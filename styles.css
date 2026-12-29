@@ -1007,3 +1007,36 @@ textarea {
   color: var(--charcoal-dark);
 }
 #nb_import_button:disabled { opacity: .65; cursor: wait; }
+
+
+/* Booking allocation: aligned label/input rows and a fixed additional bed field. */
+#newBookingModal .modal-window, #editBookingModal .modal-window { max-width: 760px; }
+.suite-allocation { margin-bottom: 16px; }
+.suite-allocation-top, .suite-allocation-occupancy {
+  display: grid;
+  grid-template-columns: minmax(0,1.45fr) minmax(0,1.1fr) minmax(114px,.64fr);
+  gap: 10px 14px;
+}
+.suite-control { display:flex; flex-direction:column; min-width:0; }
+.suite-control .field-label { flex:1; }
+.suite-allocation input, .suite-allocation select { height: 46px; min-width: 0; padding: 10px 12px; }
+.suite-allocation input.suite-pin { text-align:center; font-weight:600; letter-spacing:.025em; padding-inline:6px; font-variant-numeric:tabular-nums; }
+.suite-allocation-occupancy { margin-top: 12px; align-items: end; }
+.suite-allocation-occupancy[hidden], .suite-extra-bed[hidden], .suite-capacity-warning[hidden] { display:none; }
+.suite-counts { grid-column: 1 / 2; display:grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; min-width:0; }
+.suite-counts .field-label { letter-spacing:.055em; }
+.suite-counts input { padding-inline: 8px; }
+.suite-extra-bed { grid-column: 2 / -1; min-width:0; }
+.suite-extra-bed input[readonly] { background:var(--sand-header); cursor:default; }
+.suite-capacity-warning { grid-column:1 / -1; margin:0; font-size:12px; color:var(--error-rust); }
+@media(max-width: 600px) {
+  .suite-allocation-top, .suite-allocation-occupancy { grid-template-columns: minmax(0,1fr) minmax(105px,.65fr); gap:10px; }
+  .suite-allocation-top .suite-control:first-child { grid-column:1 / -1; }
+  .suite-allocation-occupancy .suite-counts, .suite-extra-bed { grid-column: 1 / -1; }
+}
+@media(max-width: 370px) {
+  .suite-allocation-top { grid-template-columns: minmax(0,1fr); }
+  .suite-control .field-label { flex: none; }
+  .suite-counts { gap:6px; }
+  .suite-counts .field-label { font-size:10px; letter-spacing:.015em; }
+}
