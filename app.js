@@ -6,20 +6,20 @@
 (function() {
   'use strict';
 
-  const {evaluateSuiteCompletion, allocatedGuestCount, normalizeFlightTime} = window.KishindoCompletion;
+  const {evaluateSuiteCompletion, allocatedGuestCount, normalizeFlightTime, suiteCapacity, guestType, suiteOccupancy, occupancyLabel, bedLabel} = window.KishindoCompletion;
 
   // ── 1. Brand & Room Specifications (from 2026-2027 Rate Card) ──
   const SUITE_SPECS = {
     'Tibo': {
       title: 'Tibo (Suite 1)',
-      occupancy: 2,
+      occupancy: 4,
       highlights: 'Wrap-around sun deck, daybed & private lounge',
       amenities: ['En-suite bath & shower', 'Fireplace & gas heater', 'Air cooler', 'Tea & coffee facilities', 'Wi-Fi', 'Hair dryer', 'Digital safe'],
       description: 'Features a panoramic wrap-around sun deck, outdoor daybed, and private lounge offering uninterrupted views of the Free State Karoo wilderness.'
     },
     'Ussuri': {
       title: 'Ussuri (Suite 2)',
-      occupancy: 3,
+      occupancy: 4,
       highlights: 'Canyon balcony, outdoor & indoor shower, daybed lounge',
       amenities: ['Outdoor & indoor shower', 'En-suite bath', 'Fireplace & gas heater', 'Air cooler', 'Wi-Fi & safe', 'Interleading door to Zaria'],
       description: 'Perched over the canyon rim with a dramatic overhanging balcony, outdoor stone shower, daybed lounge, and optional interleading door to Zaria.'
@@ -789,7 +789,8 @@
       (count, guestNum) => State.formData[`Guest${guestNum}FullName`] || State.formData[`HasGuest${guestNum}`] === 'Yes' ? guestNum : count,
       1
     );
-    const activeGuestCount = Math.min(4, Math.max(suiteGuestCount, savedGuestCount));
+    const activeGuestCount = Math.min(suiteCapacity(found.suite), Math.max(suiteGuestCount, savedGuestCount));
+    for(let i=1;i<=activeGuestCount;i++){const type=guestType(State.formData[`Guest${i}Type`]);if(type)State.formData[`Guest${i}Type`]=type;}
     let previousGuestEnabled = true;
     for (let guestNum = 2; guestNum <= Math.min(4, activeGuestCount); guestNum++) {
       const field = `HasGuest${guestNum}`;
@@ -802,7 +803,7 @@
       previousGuestEnabled = shouldEnable;
     }
     for (let guestNum = Math.min(4, activeGuestCount) + 1; guestNum <= 4; guestNum++) {
-      State.formData[`HasGuest${guestNum}`] = 'No';
+      if (!State.formData[`HasGuest${guestNum}`]) State.formData[`HasGuest${guestNum}`] = 'No';
     }
 
     renderGuestWelcome(found);
@@ -865,7 +866,7 @@
     document.getElementById('welcomeCheckIn').textContent = formatDate(booking.checkIn);
     document.getElementById('welcomeCheckOut').textContent = formatDate(booking.checkOut);
     document.getElementById('welcomeNights').textContent = `${booking.nights} Night${booking.nights > 1 ? 's' : ''}`;
-    document.getElementById('welcomeBedConfig').textContent = session.bedConfig || 'King Bed';
+    document.getElementById('welcomeBedConfig').textContent = bedLabel(booking,booking.suites?.find(s=>s.name===suite)||{name:suite,bedConfig:session.bedConfig},State.formData);
 
     const chipsEl = document.getElementById('welcomeAmenities');
     chipsEl.innerHTML = (specs.amenities || []).map(a => `<span class="amenity-chip">${a}</span>`).join('');
@@ -1033,7 +1034,7 @@
     if (g2 === "Yes" && g3 === "Yes") count = 3;
     if (g2 === "Yes" && g3 === "Yes" && g4 === "Yes") count = 4;
     const booked = State.activeSession ? getSuiteGuestCount(State.activeSession.booking,State.activeSession.suite) : 1;
-    return Math.min(4,Math.max(count,booked));
+    return Math.min(suiteCapacity(State.activeSession?.suite),Math.max(count,booked));
   }
 
   function updateDynamicGuestNames() {
@@ -1123,26 +1124,16 @@
     const g3Block = document.getElementById("guestBlock2")?.querySelector("[data-field='HasGuest3']")?.closest(".field-group");
     const g4Block = document.getElementById("guestBlock3")?.querySelector("[data-field='HasGuest4']")?.closest(".field-group");
     
-    // Zaria can only house 2
-    if (suiteName === "Zaria") {
-      if (g3Block) g3Block.style.display = "none";
-      if (g4Block) g4Block.style.display = "none";
-    } else if (suiteName === "Tibo") {
-      // Tibo can house 3 (rare, by lodge anchor)
-      if (g3Block) g3Block.style.display = "block";
-      if (g4Block) g4Block.style.display = "none";
-    } else {
-      // Ussuri can house 4
-      if (g3Block) g3Block.style.display = "block";
-      if (g4Block) g4Block.style.display = "block";
-    }
+    const capacity=suiteCapacity(suiteName);
+    if(g3Block)g3Block.style.display=capacity>=3?'block':'none';
+    if(g4Block)g4Block.style.display=capacity>=4?'block':'none';
 
     // Bed Configuration: Show Guest 3 and Guest 4 bed options if active
     const bed3Group = document.getElementById("bedConfigGroupGuest3");
-    if (bed3Group) bed3Group.style.display = (count >= 3 && suiteName !== "Zaria") ? "block" : "none";
+    if (bed3Group) bed3Group.style.display = (count >= 3 && capacity >= 3) ? "block" : "none";
 
     const bed4Group = document.getElementById("bedConfigGroupGuest4");
-    if (bed4Group) bed4Group.style.display = (count >= 4 && suiteName === "Ussuri") ? "block" : "none";
+    if (bed4Group) bed4Group.style.display = (count >= 4 && capacity >= 4) ? "block" : "none";
 
     // Day bed informative notice on Step 6
     const noticeBox = document.getElementById("dayBedNoticeBox");
@@ -1201,6 +1192,8 @@
 
     activeEl.querySelectorAll('.options-grid[data-field]').forEach(grid => {
       const field = grid.dataset.field;
+      const hasGuest=/^HasGuest([2-4])$/.exec(field);
+      if(hasGuest&&Number(hasGuest[1])>suiteCapacity(State.activeSession?.suite))return;
       const guestMatch=/^Guest([1-4])/.exec(field);
       if (guestMatch && Number(guestMatch[1])>getActiveGuestCount()) return;
       const isRadio = grid.dataset.type === 'radio';
@@ -1318,7 +1311,10 @@
         radio.checked = true;
         radio.closest('.option-card')?.classList.add('selected');
       }
-      if (radios.length) continue;
+      if (radios.length) {
+        if(!radio&&/^Guest[34]BedConfig$/.test(key)&&radios.length===1){radios[0].checked=true;radios[0].closest('.option-card')?.classList.add('selected');}
+        continue;
+      }
 
       // Checkboxes (also support older imports containing a single text value).
       const checkboxGrid = document.querySelector(`.options-grid[data-field="${key}"][data-type="checkbox"]`);
@@ -1490,6 +1486,7 @@
     const bookings=sortBookingsForDashboard(snapshot.bookings.map(row=>({...row.booking_data,nbid:String(row.nbid),stage:normalizeBookingStage(row.booking_data.stage)})));
     const responses=new Map(snapshot.responses.map(row=>[exportPairKey(row.nbid,row.suite),row.response_data]));
     State.staffCompletion=new Map();
+    State.staffResponseCache=responses;
     for(const booking of bookings)for(const suite of booking.suites||[]){
       const key=exportPairKey(booking.nbid,suite.name);
       State.staffCompletion.set(key,evaluateSuiteCompletion(booking,suite,responses.get(key)));
@@ -1504,6 +1501,21 @@
     renderBookingsList(bookings);
   }
 
+  function bookingOccupancy(booking) {
+    const totals={count:0,adults:0,children:0,unknown:0};
+    for(const suite of booking.suites||[]){
+      const r=State.staffResponseCache?.get(exportPairKey(booking.nbid,suite.name))||{};
+      const o=suiteOccupancy(booking,suite,r);
+      for(const k of Object.keys(totals))totals[k]+=o[k];
+    }
+    if(!totals.count){totals.count=Number(booking.guestCount)||0;totals.unknown=totals.count;}
+    // Booking-level import counts, if explicitly recorded, are only used when
+    // they match the room totals and do not contradict explicit guest types.
+    if(totals.unknown&&Number.isInteger(booking.adultCount)&&Number.isInteger(booking.childCount)&&booking.adultCount>=totals.adults&&booking.childCount>=totals.children&&booking.adultCount+booking.childCount===totals.count){
+      totals.adults=booking.adultCount;totals.children=booking.childCount;totals.unknown=0;
+    }
+    return totals;
+  }
   function renderBookingsList(bookings) {
     const listEl = document.getElementById('staffBookingsList');
     if (!bookings.length) {
@@ -1529,7 +1541,7 @@
           </div>
           <div class="booking-guest-title">${escapeImportHtml(b.contactName)}</div>
           <div style="font-size:13px;color:var(--charcoal-muted);margin:4px 0 12px;">
-            ${formatDate(b.checkIn)} to ${formatDate(b.checkOut)} (${escapeImportHtml(b.nights)} nights) · ${escapeImportHtml(b.guestCount)} Guests
+            ${formatDate(b.checkIn)} to ${formatDate(b.checkOut)} (${escapeImportHtml(b.nights)} nights) · ${escapeImportHtml(occupancyLabel(bookingOccupancy(b)))}
           </div>
           <div>${suiteBadges}</div>
         </div>
@@ -1557,7 +1569,7 @@
     window.scrollTo?.(0,0);
 
     document.getElementById('detailNbidTitle').textContent = `Booking NBID ${booking.nbid}${booking.customerNumber ? ` (Client #${booking.customerNumber})` : ''} — ${booking.contactName}`;
-    document.getElementById('detailStayInfo').textContent = `${formatDate(booking.checkIn)} to ${formatDate(booking.checkOut)} (${booking.nights} nights) · ${booking.guestCount} Guests · ${booking.bookingType}${booking.customerNumber ? ` · Client No: ${booking.customerNumber}` : ''}`;
+    document.getElementById('detailStayInfo').textContent = `${formatDate(booking.checkIn)} to ${formatDate(booking.checkOut)} (${booking.nights} nights) · ${occupancyLabel(bookingOccupancy(booking))} · ${booking.bookingType}${booking.customerNumber ? ` · Client No: ${booking.customerNumber}` : ''}`;
 
     const auditEl = document.getElementById('detailAuditTrail');
     if (auditEl) {
@@ -1642,6 +1654,10 @@
     renderBookingOutstanding(booking,responses);
     // Refresh the dashboard badges against exactly the answers checked here.
     State.staffCompletion ||= new Map();
+    State.staffResponseCache ||= new Map();
+    for(const suite of booking.suites||[])State.staffResponseCache.delete(exportPairKey(booking.nbid,suite.name));
+    for(const response of responses)State.staffResponseCache.set(exportPairKey(booking.nbid,response.suite),response);
+    document.getElementById('detailStayInfo').textContent = `${formatDate(booking.checkIn)} to ${formatDate(booking.checkOut)} (${booking.nights} nights) · ${occupancyLabel(bookingOccupancy(booking))} · ${booking.bookingType}`;
     for(const suite of booking.suites||[]){
       State.staffCompletion.set(exportPairKey(booking.nbid,suite.name),evaluateSuiteCompletion(booking,suite,responses.find(r=>r.suite===suite.name)));
     }
@@ -1767,7 +1783,7 @@
     lines.push(`- Bed configuration:`);
     (booking.suites || []).forEach(s => {
       const form=responses.find(r=>r.suite===s.name);
-      lines.push(`  ${s.name} - ${form?.RoomConfiguration || s.bedConfig || 'TBC'}`);
+      lines.push(`  ${s.name} - ${bedLabel(booking,s,form||{})}`);
     });
 
     lines.push(`- Special instructions: ${specialRequests}`);
@@ -1828,7 +1844,7 @@ https://kishindowild.com/`;
 
     const suitePins = (booking.suites || []).map(s => `  ${s.name} — PIN:  ${s.pin}`).join('\n');
     const roomsList = (booking.suites || []).map(s => s.name).join(', ');
-    const bedConfigs = (booking.suites || []).map(s => `${s.name} (${s.bedConfig})`).join(', ');
+    const bedConfigs = (booking.suites || []).map(s => `${s.name} (${bedLabel(booking,s,State.staffResponseCache?.get(exportPairKey(booking.nbid,s.name))||{})})`).join(', ');
 
     if (stage === 'provisional' || stage === 'pre') {
       greeting = isAgent
@@ -1884,7 +1900,7 @@ ${statusTitle}
 ${isAgent ? `  Agency / Operator:  ${booking.agentName || 'Agent Direct'}\n  Agent Email:        ${booking.agentEmail || 'On file'}\n  Lead Guest:         ${booking.contactName}\n` : `  Lead Guest:         ${booking.contactName}\n  Guest Email:        ${booking.contactEmail || 'On file'}\n`}  Arrival date:       ${formatDate(booking.checkIn)}
   Departure date:     ${formatDate(booking.checkOut)}
   Nights:             ${booking.nights}
-  Guests:             ${booking.guestCount} Adults
+  Guests:             ${occupancyLabel(bookingOccupancy(booking))}
   Rooms:              ${roomsList}
   Bed configuration:  ${bedConfigs}
   Extras:             ${booking.extras || 'Conservation levies'}
@@ -1952,12 +1968,13 @@ https://kishindowild.com/`;
       return `
         <div class="card-white" style="margin-bottom:16px;">
           <div class="banner-card" style="display:flex;justify-content:space-between;">
-            <span>${escapeImportHtml(s.name)} — Bed: ${escapeImportHtml(resp.RoomConfiguration||s.bedConfig||'TBC')}</span>
+            <span>${escapeImportHtml(s.name)} — Bed: ${escapeImportHtml(bedLabel(booking,s,resp))}</span>
             <span>PIN: <strong>${escapeImportHtml(s.pin)}</strong></span>
           </div>
           <div class="card-body">
             <p><strong>Form status:</strong> ${completion.status}${completion.outstanding.length?` · ${completion.outstanding.length} outstanding`:''}</p>
             ${completion.outstanding.length?`<details style="margin:8px 0 14px;"><summary style="font-weight:600;color:var(--brand-ochre);cursor:pointer;">Outstanding mandatory information</summary><ul style="font-size:13px;margin:8px 0 0 20px;">${completion.outstanding.map(item=>`<li>${escapeImportHtml(item.label)}</li>`).join('')}</ul></details>`:''}
+            <p><strong>Occupancy:</strong> ${escapeImportHtml(occupancyLabel(suiteOccupancy(booking,s,resp)))}</p>
             <p><strong>Guests:</strong> ${guestsSummary}</p>
             ${contactLine ? `<p><strong>Guest Contact:</strong> ${escapeImportHtml(contactLine)}</p>` : ''}
             <p><strong>Dietary:</strong> ${dietList.length ? escapeImportHtml(dietList.join('; ')) : (Array.from({length:completion.guestCount},(_,i)=>resp[`Guest${i+1}HasDiet`]).every(v=>v==='No') ? 'None declared' : 'Not yet confirmed')}</p>
@@ -2108,7 +2125,7 @@ https://kishindowild.com/`;
     'agentName','agentEmail','checkIn','lastNight','checkOut','nights','guestCount','extras','depositDue','balanceDue','notes',
     'createdAt','createdBy','importedBy','updatedAt','updatedBy','cancelledAt','cancelledBy','restoredBy','auditLog'
   ];
-  const EXPORT_SUITE_KEYS = ['name','pin','guestCount','bedConfig','status'];
+  const EXPORT_SUITE_KEYS = ['name','pin','guestCount','adultCount','childCount','bedConfig','extraBedCount','status'];
   const EXPORT_GUEST_KEYS = ['Prefix','FirstName','Surname','FullName','CustomerNumber','Type','DOB','Nationality','VisitedBefore','VisitYear',
     'HasDiet','DietaryRequirements','HasMed','MedicalConditions','BedConfig','InsuranceDetails','ArrivalDetails','DepartureDetails',...FLIGHT_KEYS];
   const EXPORT_FORM_KEYS = ['nbid','suite','Status','updatedAt','CustomerNumber','PrimaryEmail','BookingAgency','CheckInDate','CheckOutDate',
@@ -2418,6 +2435,54 @@ https://kishindowild.com/`;
   async function downloadMultiSheetExcel() { return runFullExport('xlsx'); }
 
   // ── Lodge Anchor: Edit Booking Logic ──
+  function syncStaffOccupancy(prefix) {
+    let total=0;
+    for(let i=1;i<=4;i++){
+      const el=id=>document.getElementById(`${prefix}_${id}_${i}`);
+      const name=el('suite')?.value;
+      if(!el('occupancy'))continue;
+      el('occupancy').hidden=!name;
+      if(!name)continue;
+      const capacity=suiteCapacity(name),pax=el('pax');
+      pax.max=capacity;el('adults').max=capacity;el('children').max=capacity;
+      const n=Number(pax.value)||0;total+=n;
+      const extra=Math.max(0,n-2);
+      el('daybeds').textContent=n>capacity?'Capacity exceeded — review guest count.':extra?extra+' additional day '+(extra===1?'bed':'beds')+' (fixed)':'No additional day beds';
+    }
+    const totalEl=document.getElementById(prefix+'_guests');if(totalEl)totalEl.value=total;
+  }
+  function setupStaffOccupancy(prefix,booking=null) {
+    for(let i=1;i<=4;i++){
+      const el=id=>document.getElementById(`${prefix}_${id}_${i}`);
+      if(!el('pax'))continue;
+      const suite=booking?.suites?.[i-1];
+      const response=suite?State.staffResponseCache?.get(exportPairKey(booking.nbid,suite.name))||{}:{};
+      const info=suite?suiteOccupancy(booking,suite,response):null;
+      el('pax').value=info?info.count:1;
+      el('adults').value=info&&!info.unknown?info.adults:'';
+      el('children').value=info&&!info.unknown?info.children:'';
+      for(const key of ['suite','pax','adults','children'])el(key).onchange=()=>{
+        if(key==='suite'){el('pax').value=1;el('adults').value='';el('children').value='';}
+        if((key==='adults'||key==='children')&&el('adults').value!==''&&el('children').value!=='')el('pax').value=Number(el('adults').value)+Number(el('children').value);
+        syncStaffOccupancy(prefix);
+      };
+    }
+    syncStaffOccupancy(prefix);
+  }
+  function readStaffOccupancy(prefix,i,name,oldSuite=null) {
+    const value=id=>document.getElementById(`${prefix}_${id}_${i}`).value;
+    const count=Number(value('pax')),a=value('adults'),c=value('children');
+    if(!Number.isInteger(count)||count<1||count>suiteCapacity(name))throw new Error(name+' allows 1–'+suiteCapacity(name)+' guests.');
+    const result={guestCount:count,extraBedCount:Math.max(0,count-2)};
+    if(oldSuite&&Number(oldSuite.guestCount)>count)throw new Error(name+': reducing an existing allocation may hide guest information. Contact Reservations to review the allocation safely.');
+    if(a!==''||c!==''){
+      const adults=Number(a),children=Number(c);
+      if(a===''||c===''||!Number.isInteger(adults)||!Number.isInteger(children)||adults<0||children<0||adults+children!==count)throw new Error(name+': adults + children must equal the suite guest count.');
+      result.adultCount=adults;result.childCount=children;
+    }else if(!oldSuite)throw new Error(name+': enter the adult and child counts (zero is allowed).');
+    // Do not remove any existing classifications when an older booking is edited.
+    return result;
+  }
   function openEditBookingModal() {
     const booking = State.staffBookings.find(b => String(b.nbid) === String(State.selectedBookingNBID));
     if (!booking) return;
@@ -2468,6 +2533,7 @@ https://kishindowild.com/`;
       }
     });
 
+    setupStaffOccupancy("eb",booking);
     const cancelBtn = document.getElementById("eb_cancel_toggle_btn");
     if(cancelBtn)cancelBtn.style.display=isStaffAdmin()?"inline-block":"none";
     if (booking.stage === "Cancelled") {
@@ -2525,9 +2591,10 @@ https://kishindowild.com/`;
         // Keep a valid existing PIN unless the user clears it or changes the NBID prefix.
         const pin = entered && entered === oldSuite?.pin && !isValidSuitePin(entered, newNbid) ? '' : entered;
         const sBed = document.getElementById(`eb_bed_${idx}`)?.value || 'King Bed';
-        candidates.push({name:sName,pin,...(Number(oldSuite?.guestCount)>0 ? {guestCount:Number(oldSuite.guestCount)} : {}),bedConfig:sBed==='— None —'?'King Bed':sBed,status:oldSuite?.status||'Pending'});
+        candidates.push({...oldSuite,name:sName,pin,...readStaffOccupancy('eb',idx,sName,oldSuite),bedConfig:sBed==='— None —'?'King Bed':sBed,status:oldSuite?.status||'Pending'});
       }
       if (!candidates.length) throw new Error('Please allocate at least one suite.');
+      if((booking.suites||[]).some(old=>!candidates.some(s=>s.name===old.name)))throw new Error('Removing an allocated suite could affect existing guest information. Contact Reservations to arrange the change safely.');
       newSuites = allocateSuitePins(newNbid, candidates, suitePinInventory(inventory, originalNbid));
     } catch (error) {
       alert(error.message || 'Unable to allocate unique suite PINs. Please retry.');
@@ -2548,7 +2615,8 @@ https://kishindowild.com/`;
     booking.checkIn = document.getElementById("eb_checkin").value;
     booking.checkOut = document.getElementById("eb_checkout").value;
     booking.stage = proposedStage;
-    booking.guestCount = parseInt(document.getElementById("eb_guests").value, 10) || 2;
+    booking.guestCount = newSuites.reduce((n,s)=>n+s.guestCount,0);
+    if(newSuites.every(s=>Number.isInteger(s.adultCount)&&Number.isInteger(s.childCount))){booking.adultCount=newSuites.reduce((n,s)=>n+s.adultCount,0);booking.childCount=newSuites.reduce((n,s)=>n+s.childCount,0);}
     const extrasEl = document.getElementById("eb_extras");
     if (extrasEl) booking.extras = extrasEl.value.trim();
     const depEl = document.getElementById("eb_deposit_due");
@@ -3477,7 +3545,7 @@ https://kishindowild.com/`;
       let slot = 0;
       for (const person of sorted) {
         const repeatedAcrossRooms = person.name && namesAcrossRooms.get(JSON.stringify([String(person.nbid), person.name]))?.size > 1;
-        if (repeatedAcrossRooms || slot >= 4) {
+        if (repeatedAcrossRooms || slot >= suiteCapacity(person.room)) {
           for (const row of person.rows) conflicts.add(row);
           continue;
         }
@@ -3589,6 +3657,7 @@ https://kishindowild.com/`;
         const clientSlot = customerNumber ? [1,2,3,4].find(i => String(response[`Guest${i}CustomerNumber`] || "") === customerNumber && (!name.fullName || !response[`Guest${i}FullName`] || importNameKey(response[`Guest${i}FullName`]) === importNameKey(name.fullName))) : 0;
         if (namedSlot && clientSlot && namedSlot !== clientSlot) { skipped("identity"); continue; }
         const slot = namedSlot || clientSlot || desiredSlot;
+        if(slot>suiteCapacity(targetSuite)){skipped("identity");continue;}
         const k = field => `Guest${slot}${field}`;
         // An existing person's position is not shifted. A conflicting source row is skipped.
         if (slot < 1 || slot > 4 || (response[k("FullName")] && name.fullName && importNameKey(response[k("FullName")]) !== importNameKey(name.fullName)) ||
@@ -3619,7 +3688,7 @@ https://kishindowild.com/`;
         fill(response, k("Surname"), parts.surname || name.surname);
         fill(response, k("FullName"), name.fullName);
         fill(response, k("CustomerNumber"), customerNumber);
-        fill(response, k("Type"), clean(guestTypeIdx));
+        fill(response, k("Type"), guestType(clean(guestTypeIdx)) || clean(guestTypeIdx));
         for (let i = 2; i <= slot; i++) fill(response, `HasGuest${i}`, "Yes");
         fill(response, k("Nationality"), clean(countryIdx));
         fill(response, k("DOB"), strictImportBirthDate(cols[dobIdx]));
@@ -3921,10 +3990,12 @@ Some earlier records may already have been saved. Correct the issue, then retry 
 
 
         let pax = 0;
+        let sourceAdults=null,sourceChildren=null;
         if (adultsIdx !== -1 || childrenIdx !== -1) {
           const adults = adultsIdx !== -1 ? (parseInt(cols[adultsIdx], 10) || 0) : 0;
           const children = childrenIdx !== -1 ? (parseInt(cols[childrenIdx], 10) || 0) : 0;
           pax = adults + children;
+          if(adultsIdx!==-1&&childrenIdx!==-1&&[cols[adultsIdx],cols[childrenIdx]].every(v=>String(v??'').trim()!=='')&&adults>=0&&children>=0){sourceAdults=adults;sourceChildren=children;}
         }
         if (pax <= 0) {
           if (totalPaxIdx !== -1) {
@@ -3937,8 +4008,10 @@ Some earlier records may already have been saved. Correct the issue, then retry 
         const multiSuite = (suitesByBooking.get(nbid)?.size || 0) > 1 || (existingBooking?.suites?.length || 0) > 1;
         // The spreadsheet may repeat the NBID-wide pax count on every room row.
         // In a multi-room booking, count actual distinct people in this room.
-        pax = multiSuite ? (roomGuestCount || 1) : Math.max(roomGuestCount, Math.min(4, pax || 1));
+        pax = multiSuite ? (roomGuestCount || 1) : Math.max(roomGuestCount, pax || 1);
 
+        if(pax>suiteCapacity(suiteName)){invalidRoomRows++;continue;}
+        const suiteTypes=!multiSuite&&sourceAdults!==null&&sourceAdults+sourceChildren===pax?{adultCount:sourceAdults,childCount:sourceChildren}:{};
         const rawStatus = statusIdx !== -1 ? String(cols[statusIdx] ?? "").toLowerCase() : "";
         const agentEmailRaw = agentEmailIdx !== -1 ? String(cols[agentEmailIdx] ?? "").trim() : "";
         const agentRef = agentRefIdx !== -1 ? String(cols[agentRefIdx] ?? "").trim() : "";
@@ -3962,12 +4035,13 @@ Some earlier records may already have been saved. Correct the issue, then retry 
           }
           let suite = existingBooking.suites.find(s => s?.name?.toLowerCase() === suiteName.toLowerCase());
           if (!suite) {
-            suite = { name: suiteName, pin: generatePin(nbid, usedPins), guestCount: pax, bedConfig: importedBed || "", status: "Pending" };
+            suite = { name: suiteName, pin: generatePin(nbid, usedPins), guestCount: pax, ...suiteTypes, extraBedCount:Math.max(0,pax-2), bedConfig: importedBed || "", status: "Pending" };
             existingBooking.suites.push(suite);
             importedRoomsCount++;
             changed = true;
           } else {
             fill(suite, "guestCount", pax);
+            if(Number(suite.guestCount)===pax){for(const [key,value] of Object.entries(suiteTypes))fill(suite,key,value);}
             fill(suite, "bedConfig", importedBed);
             if (importBlank(suite.pin)) fill(suite, "pin", generatePin(nbid, usedPins));
             skippedCount++;
@@ -3992,7 +4066,7 @@ Some earlier records may already have been saved. Correct the issue, then retry 
 
         const pin = generatePin(nbid, usedPins);
         const suites = [
-          { name: suiteName, pin, guestCount: pax, bedConfig: importedBed || "", status: "Pending" }
+          { name: suiteName, pin, guestCount: pax, ...suiteTypes, extraBedCount:Math.max(0,pax-2), bedConfig: importedBed || "", status: "Pending" }
         ];
 
         const notesParts = [`Imported from NightsBridge (${agentRaw || "Direct"})`];
@@ -4017,6 +4091,7 @@ Some earlier records may already have been saved. Correct the issue, then retry 
           lastNight,
           nights,
           guestCount: pax,
+          ...(!multiSuite?suiteTypes:{}),
           suites,
           extras: "Conservation levies",
           depositDue: new Date().toISOString().split("T")[0],
@@ -4183,6 +4258,7 @@ Some earlier records may already have been saved. Correct the issue, then retry 
     },
     openNewBookingModal() {
       configureBookingStageControl('nb_stage','Provisional');
+      setupStaffOccupancy('nb');
       document.getElementById('newBookingModal').classList.add('active');
     },
     closeNewBookingModal() {
@@ -4225,7 +4301,8 @@ Some earlier records may already have been saved. Correct the issue, then retry 
     },
     updateDynamicGuestNames,
     toggleGuestBlock(guestNum, show) {
-      if(!show && State.activeSession && guestNum<=getSuiteGuestCount(State.activeSession.booking,State.activeSession.suite)){
+      if(show && State.activeSession && guestNum>suiteCapacity(State.activeSession.suite))return;
+      if(!show && State.activeSession && guestNum<=Math.min(suiteCapacity(State.activeSession.suite),getSuiteGuestCount(State.activeSession.booking,State.activeSession.suite))){
         show=true;
         alert('This guest is included in your reservation. Please contact Reservations if your guest count has changed.');
       }
@@ -4647,7 +4724,7 @@ Some earlier records may already have been saved. Correct the issue, then retry 
           const sName = document.getElementById(`nb_suite_${i}`)?.value;
           if (!sName) continue;
           const sBed = document.getElementById(`nb_bed_${i}`)?.value;
-          candidates.push({ name:sName, pin:document.getElementById(`nb_pin_${i}`)?.value.trim() || '', bedConfig:sBed === '— None —' ? 'King Bed' : sBed, status:'Pending' });
+          candidates.push({ name:sName, ...readStaffOccupancy('nb',i,sName), pin:document.getElementById(`nb_pin_${i}`)?.value.trim() || '', bedConfig:sBed === '— None —' ? 'King Bed' : sBed, status:'Pending' });
         }
         if (!candidates.length) throw new Error('Please assign at least one suite.');
         suites = allocateSuitePins(nbid, candidates, suitePinInventory(inventory));
@@ -4694,11 +4771,9 @@ Some earlier records may already have been saved. Correct the issue, then retry 
         updatedAt: now,
         auditLog: [{ action: 'Created Reservation', by: actorEmail, at: now }]
       };
-      const guestsPerSuite = Math.floor(guests / suites.length);
-      const extraGuests = guests % suites.length;
-      suites.forEach((suite, index) => {
-        suite.guestCount = guestsPerSuite + (index < extraGuests ? 1 : 0);
-      });
+      newBooking.guestCount=suites.reduce((n,s)=>n+s.guestCount,0);
+      newBooking.adultCount=suites.reduce((n,s)=>n+s.adultCount,0);
+      newBooking.childCount=suites.reduce((n,s)=>n+s.childCount,0);
 
       try { await DataStore.saveBooking(newBooking); }
       catch (error) { alert(`Booking could not be saved: ${error?.message || 'Database error.'}`); return; }
@@ -4718,6 +4793,7 @@ Some earlier records may already have been saved. Correct the issue, then retry 
       State.staffBookings=[];
       State.staffDetailLoad=(State.staffDetailLoad||0)+1;
       State.staffCompletion=new Map();
+      State.staffResponseCache=new Map();
       State.showMissingFields=false;
       resetGuestFormFields();
       DataStore.guestSession = false;

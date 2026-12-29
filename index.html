@@ -222,6 +222,13 @@
                 <input type="text" name="Guest1FullName" placeholder="First and last name" required oninput="window.KishindoApp.updateDynamicGuestNames()">
               </div>
               <div class="field-group">
+                <label class="field-label">Guest 1 — Adult or child <span class="req">*</span></label>
+                <div class="options-grid" data-field="Guest1Type" data-type="radio">
+                  <div class="option-card"><input type="radio" name="Guest1Type" value="Adult"><label class="option-card-label">Adult</label></div>
+                  <div class="option-card"><input type="radio" name="Guest1Type" value="Child"><label class="option-card-label">Child</label></div>
+                </div>
+              </div>
+              <div class="field-group">
                 <label class="field-label"><span id="lbl_Guest1VisitedBefore">Have you visited Kishindo before?</span> <span class="req">*</span></label>
                 <div class="options-grid" data-field="Guest1VisitedBefore" data-type="radio">
                   <div class="option-card" onclick="window.KishindoApp.toggleVisitYear(1, false)"><input type="radio" name="Guest1VisitedBefore" value="No"><label class="option-card-label">No — first visit</label></div>
@@ -249,6 +256,13 @@
               <div class="field-group">
                 <label class="field-label">Full Name <span class="req">*</span></label>
                 <input type="text" name="Guest2FullName" placeholder="First and last name" oninput="window.KishindoApp.updateDynamicGuestNames()">
+              </div>
+              <div class="field-group">
+                <label class="field-label">Guest 2 — Adult or child <span class="req">*</span></label>
+                <div class="options-grid" data-field="Guest2Type" data-type="radio">
+                  <div class="option-card"><input type="radio" name="Guest2Type" value="Adult"><label class="option-card-label">Adult</label></div>
+                  <div class="option-card"><input type="radio" name="Guest2Type" value="Child"><label class="option-card-label">Child</label></div>
+                </div>
               </div>
               <div class="field-group">
                 <label class="field-label"><span id="lbl_Guest2VisitedBefore">Has Guest 2 visited Kishindo before?</span> <span class="req">*</span></label>
@@ -280,6 +294,13 @@
                 <input type="text" name="Guest3FullName" placeholder="First and last name" oninput="window.KishindoApp.updateDynamicGuestNames()">
               </div>
               <div class="field-group">
+                <label class="field-label">Guest 3 — Adult or child <span class="req">*</span></label>
+                <div class="options-grid" data-field="Guest3Type" data-type="radio">
+                  <div class="option-card"><input type="radio" name="Guest3Type" value="Adult"><label class="option-card-label">Adult</label></div>
+                  <div class="option-card"><input type="radio" name="Guest3Type" value="Child"><label class="option-card-label">Child</label></div>
+                </div>
+              </div>
+              <div class="field-group">
                 <label class="field-label"><span id="lbl_Guest3VisitedBefore">Has Guest 3 visited Kishindo before?</span> <span class="req">*</span></label>
                 <div class="options-grid" data-field="Guest3VisitedBefore" data-type="radio">
                   <div class="option-card" onclick="window.KishindoApp.toggleVisitYear(3, false)"><input type="radio" name="Guest3VisitedBefore" value="No"><label class="option-card-label">No — first visit</label></div>
@@ -307,6 +328,13 @@
               <div class="field-group">
                 <label class="field-label">Full Name <span class="req">*</span></label>
                 <input type="text" name="Guest4FullName" placeholder="First and last name" oninput="window.KishindoApp.updateDynamicGuestNames()">
+              </div>
+              <div class="field-group">
+                <label class="field-label">Guest 4 — Adult or child <span class="req">*</span></label>
+                <div class="options-grid" data-field="Guest4Type" data-type="radio">
+                  <div class="option-card"><input type="radio" name="Guest4Type" value="Adult"><label class="option-card-label">Adult</label></div>
+                  <div class="option-card"><input type="radio" name="Guest4Type" value="Child"><label class="option-card-label">Child</label></div>
+                </div>
               </div>
               <div class="field-group">
                 <label class="field-label"><span id="lbl_Guest4VisitedBefore">Has Guest 4 visited Kishindo before?</span> <span class="req">*</span></label>
@@ -395,16 +423,14 @@
               <label class="field-label">Guest 3 Bed Arrangement <span class="req">*</span></label>
               <div class="options-grid" data-field="Guest3BedConfig" data-type="radio">
                 <div class="option-card selected"><input type="radio" name="Guest3BedConfig" value="Dedicated Day Bed (Single Bed)" checked><label class="option-card-label">Dedicated Luxury Day Bed (Made up as comfortable single bed)</label></div>
-                <div class="option-card"><input type="radio" name="Guest3BedConfig" value="Dedicated Day Bed (Day Lounge)"><label class="option-card-label">Dedicated Day Bed (Arranged as relaxed daytime lounge)</label></div>
               </div>
             </div>
 
             <!-- Guest 4 Bed Options (shown if 4 guests in Ussuri) -->
             <div class="field-group" id="bedConfigGroupGuest4" style="display:none; margin-top:24px; padding-top:20px; border-top:1px solid var(--border-light);">
-              <label class="field-label">Guest 4 Bed Arrangement (Suite Ussuri) <span class="req">*</span></label>
+              <label class="field-label">Guest 4 Bed Arrangement <span class="req">*</span></label>
               <div class="options-grid" data-field="Guest4BedConfig" data-type="radio">
                 <div class="option-card selected"><input type="radio" name="Guest4BedConfig" value="Second Dedicated Day Bed (Single Bed)" checked><label class="option-card-label">Second Dedicated Luxury Day Bed (Made up as comfortable single bed)</label></div>
-                <div class="option-card"><input type="radio" name="Guest4BedConfig" value="Second Dedicated Day Bed (Day Lounge)"><label class="option-card-label">Second Dedicated Day Bed (Arranged as relaxed daytime lounge)</label></div>
               </div>
             </div>
 
@@ -835,7 +861,7 @@
   </main>
 
   <!-- Application Logic -->
-  <script src="common/completion.js?v=20261222-admin-reservations"></script>
-  <script src="app.js?v=20261222-admin-reservations"></script>
+  <script src="common/completion.js?v=20261229-occupancy"></script>
+  <script src="app.js?v=20261229-occupancy"></script>
 </body>
 </html>

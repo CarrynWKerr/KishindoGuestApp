@@ -273,8 +273,8 @@
 
         <div class="field-row-2">
           <div class="field-group">
-            <label class="field-label">Guest Count (Pax)</label>
-            <input type="number" id="nb_guests" value="2" min="1" max="10">
+            <label class="field-label">Total guests (calculated)</label>
+            <input type="number" id="nb_guests" value="2" min="1" max="12" readonly>
           </div>
           <div class="field-group">
             <label class="field-label">Booking Stage</label>
@@ -304,10 +304,19 @@
               <option value="Guide">Guide's Room (Suite 4)</option>
               <option value="">— None —</option>
             </select>
+            <div id="nb_occupancy_1" style="margin-top:8px;">
+              <label class="field-label" for="nb_pax_1">Guests in suite</label>
+              <input id="nb_pax_1" type="number" min="1" max="4" value="1">
+              <div class="field-row-2" style="margin-top:8px;">
+                <div><label class="field-label" for="nb_adults_1">Adults</label><input id="nb_adults_1" type="number" min="0" max="4" placeholder="Unknown"></div>
+                <div><label class="field-label" for="nb_children_1">Children</label><input id="nb_children_1" type="number" min="0" max="4" placeholder="Unknown"></div>
+              </div>
+              <p id="nb_daybeds_1" style="font-size:12px;color:var(--charcoal-muted);margin-top:6px;"></p>
+            </div>
           </div>
           <div style="display:flex;gap:8px;">
             <div style="flex:1;">
-              <label class="field-label">Bed Setup</label>
+              <label class="field-label">Primary bed (guests 1–2)</label>
               <select id="nb_bed_1">
                 <option value="King Bed">King Bed</option>
                 <option value="Twin Beds">Twin Beds</option>
@@ -332,10 +341,19 @@
               <option value="Zaria">Zaria (Suite 3)</option>
               <option value="Guide">Guide's Room (Suite 4)</option>
             </select>
+            <div id="nb_occupancy_2" style="margin-top:8px;">
+              <label class="field-label" for="nb_pax_2">Guests in suite</label>
+              <input id="nb_pax_2" type="number" min="1" max="4" value="1">
+              <div class="field-row-2" style="margin-top:8px;">
+                <div><label class="field-label" for="nb_adults_2">Adults</label><input id="nb_adults_2" type="number" min="0" max="4" placeholder="Unknown"></div>
+                <div><label class="field-label" for="nb_children_2">Children</label><input id="nb_children_2" type="number" min="0" max="4" placeholder="Unknown"></div>
+              </div>
+              <p id="nb_daybeds_2" style="font-size:12px;color:var(--charcoal-muted);margin-top:6px;"></p>
+            </div>
           </div>
           <div style="display:flex;gap:8px;">
             <div style="flex:1;">
-              <label class="field-label">Bed Setup</label>
+              <label class="field-label">Primary bed (guests 1–2)</label>
               <select id="nb_bed_2">
                 <option value="King Bed">King Bed</option>
                 <option value="Twin Beds">Twin Beds</option>
@@ -360,10 +378,19 @@
               <option value="Zaria">Zaria (Suite 3)</option>
               <option value="Guide">Guide's Room (Suite 4)</option>
             </select>
+            <div id="nb_occupancy_3" style="margin-top:8px;">
+              <label class="field-label" for="nb_pax_3">Guests in suite</label>
+              <input id="nb_pax_3" type="number" min="1" max="4" value="1">
+              <div class="field-row-2" style="margin-top:8px;">
+                <div><label class="field-label" for="nb_adults_3">Adults</label><input id="nb_adults_3" type="number" min="0" max="4" placeholder="Unknown"></div>
+                <div><label class="field-label" for="nb_children_3">Children</label><input id="nb_children_3" type="number" min="0" max="4" placeholder="Unknown"></div>
+              </div>
+              <p id="nb_daybeds_3" style="font-size:12px;color:var(--charcoal-muted);margin-top:6px;"></p>
+            </div>
           </div>
           <div style="display:flex;gap:8px;">
             <div style="flex:1;">
-              <label class="field-label">Bed Setup</label>
+              <label class="field-label">Primary bed (guests 1–2)</label>
               <select id="nb_bed_3">
                 <option value="— None —" selected>— None —</option>
                 <option value="King Bed">King Bed</option>
@@ -388,10 +415,19 @@
               <option value="Ussuri">Ussuri (Suite 2)</option>
               <option value="Zaria">Zaria (Suite 3)</option>
             </select>
+            <div id="nb_occupancy_4" style="margin-top:8px;">
+              <label class="field-label" for="nb_pax_4">Guests in suite</label>
+              <input id="nb_pax_4" type="number" min="1" max="4" value="1">
+              <div class="field-row-2" style="margin-top:8px;">
+                <div><label class="field-label" for="nb_adults_4">Adults</label><input id="nb_adults_4" type="number" min="0" max="4" placeholder="Unknown"></div>
+                <div><label class="field-label" for="nb_children_4">Children</label><input id="nb_children_4" type="number" min="0" max="4" placeholder="Unknown"></div>
+              </div>
+              <p id="nb_daybeds_4" style="font-size:12px;color:var(--charcoal-muted);margin-top:6px;"></p>
+            </div>
           </div>
           <div style="display:flex;gap:8px;">
             <div style="flex:1;">
-              <label class="field-label">Bed Setup</label>
+              <label class="field-label">Primary bed (guests 1–2)</label>
               <select id="nb_bed_4">
                 <option value="— None —" selected>— None —</option>
                 <option value="King Bed">King Bed</option>
@@ -497,8 +533,8 @@
         </div>
 
         <div class="field-group">
-          <label class="field-label">Guest Count (Pax)</label>
-          <input type="number" id="eb_guests" min="1" max="10">
+          <label class="field-label">Total guests (calculated)</label>
+          <input type="number" id="eb_guests" min="1" max="12" readonly>
         </div>
 
         <!-- Suite Allocations -->
@@ -517,10 +553,19 @@
               <option value="Zaria">Zaria (Suite 3)</option>
               <option value="Guide">Guide's Room (Suite 4)</option>
             </select>
+            <div id="eb_occupancy_1" style="margin-top:8px;">
+              <label class="field-label" for="eb_pax_1">Guests in suite</label>
+              <input id="eb_pax_1" type="number" min="1" max="4" value="1">
+              <div class="field-row-2" style="margin-top:8px;">
+                <div><label class="field-label" for="eb_adults_1">Adults</label><input id="eb_adults_1" type="number" min="0" max="4" placeholder="Unknown"></div>
+                <div><label class="field-label" for="eb_children_1">Children</label><input id="eb_children_1" type="number" min="0" max="4" placeholder="Unknown"></div>
+              </div>
+              <p id="eb_daybeds_1" style="font-size:12px;color:var(--charcoal-muted);margin-top:6px;"></p>
+            </div>
           </div>
           <div style="display:flex;gap:8px;">
             <div style="flex:1;">
-              <label class="field-label">Bed Setup</label>
+              <label class="field-label">Primary bed (guests 1–2)</label>
               <select id="eb_bed_1">
                 <option value="King Bed">King Bed</option>
                 <option value="Twin Beds">Twin Beds</option>
@@ -545,10 +590,19 @@
               <option value="Zaria">Zaria (Suite 3)</option>
               <option value="Guide">Guide's Room (Suite 4)</option>
             </select>
+            <div id="eb_occupancy_2" style="margin-top:8px;">
+              <label class="field-label" for="eb_pax_2">Guests in suite</label>
+              <input id="eb_pax_2" type="number" min="1" max="4" value="1">
+              <div class="field-row-2" style="margin-top:8px;">
+                <div><label class="field-label" for="eb_adults_2">Adults</label><input id="eb_adults_2" type="number" min="0" max="4" placeholder="Unknown"></div>
+                <div><label class="field-label" for="eb_children_2">Children</label><input id="eb_children_2" type="number" min="0" max="4" placeholder="Unknown"></div>
+              </div>
+              <p id="eb_daybeds_2" style="font-size:12px;color:var(--charcoal-muted);margin-top:6px;"></p>
+            </div>
           </div>
           <div style="display:flex;gap:8px;">
             <div style="flex:1;">
-              <label class="field-label">Bed Setup</label>
+              <label class="field-label">Primary bed (guests 1–2)</label>
               <select id="eb_bed_2">
                 <option value="King Bed">King Bed</option>
                 <option value="Twin Beds">Twin Beds</option>
@@ -573,10 +627,19 @@
               <option value="Zaria">Zaria (Suite 3)</option>
               <option value="Guide">Guide's Room (Suite 4)</option>
             </select>
+            <div id="eb_occupancy_3" style="margin-top:8px;">
+              <label class="field-label" for="eb_pax_3">Guests in suite</label>
+              <input id="eb_pax_3" type="number" min="1" max="4" value="1">
+              <div class="field-row-2" style="margin-top:8px;">
+                <div><label class="field-label" for="eb_adults_3">Adults</label><input id="eb_adults_3" type="number" min="0" max="4" placeholder="Unknown"></div>
+                <div><label class="field-label" for="eb_children_3">Children</label><input id="eb_children_3" type="number" min="0" max="4" placeholder="Unknown"></div>
+              </div>
+              <p id="eb_daybeds_3" style="font-size:12px;color:var(--charcoal-muted);margin-top:6px;"></p>
+            </div>
           </div>
           <div style="display:flex;gap:8px;">
             <div style="flex:1;">
-              <label class="field-label">Bed Setup</label>
+              <label class="field-label">Primary bed (guests 1–2)</label>
               <select id="eb_bed_3">
                 <option value="King Bed">King Bed</option>
                 <option value="Twin Beds">Twin Beds</option>
@@ -601,10 +664,19 @@
               <option value="Ussuri">Ussuri (Suite 2)</option>
               <option value="Zaria">Zaria (Suite 3)</option>
             </select>
+            <div id="eb_occupancy_4" style="margin-top:8px;">
+              <label class="field-label" for="eb_pax_4">Guests in suite</label>
+              <input id="eb_pax_4" type="number" min="1" max="4" value="1">
+              <div class="field-row-2" style="margin-top:8px;">
+                <div><label class="field-label" for="eb_adults_4">Adults</label><input id="eb_adults_4" type="number" min="0" max="4" placeholder="Unknown"></div>
+                <div><label class="field-label" for="eb_children_4">Children</label><input id="eb_children_4" type="number" min="0" max="4" placeholder="Unknown"></div>
+              </div>
+              <p id="eb_daybeds_4" style="font-size:12px;color:var(--charcoal-muted);margin-top:6px;"></p>
+            </div>
           </div>
           <div style="display:flex;gap:8px;">
             <div style="flex:1;">
-              <label class="field-label">Bed Setup</label>
+              <label class="field-label">Primary bed (guests 1–2)</label>
               <select id="eb_bed_4">
                 <option value="King Bed">King Bed</option>
                 <option value="Twin Beds">Twin Beds</option>
@@ -780,7 +852,7 @@
   </div>
 
   <!-- Application Engine -->
-  <script src="common/completion.js?v=20261222-admin-reservations"></script>
-  <script src="app.js?v=20261222-admin-reservations"></script>
+  <script src="common/completion.js?v=20261229-occupancy"></script>
+  <script src="app.js?v=20261229-occupancy"></script>
 </body>
 </html>

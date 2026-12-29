@@ -1,3 +1,5 @@
+import '../../../common/completion.js';
+const {suiteCapacity}=globalThis.KishindoCompletion;
 import { ApiError, assertSameOrigin, jsonResponse, parseJsonRequest } from '../../_shared/guest.js';
 import { requireStaff, requireAdmin } from '../../_shared/supabase.js';
 
@@ -9,6 +11,17 @@ const assertBooking = booking => {
   if (!isObject(booking) || !nbidOf(booking) || nbidOf(booking) !== booking.nbid ||
       !Array.isArray(booking.suites)) throw new ApiError(400,'A valid reservation with NBID and suites is required.');
 };
+function assertOccupancy(booking,previous=null) {
+  for(const suite of booking.suites){
+    const old=previous?.suites?.find(item=>item.name===suite.name);
+    const count=suite.guestCount;
+    if(count!==undefined&&(!Number.isInteger(count)||count<1||count>suiteCapacity(suite.name))&&count!==old?.guestCount)
+      throw new ApiError(400,'Guest count exceeds capacity for '+suite.name+'.');
+    const a=suite.adultCount,c=suite.childCount;
+    if((a!==undefined||c!==undefined)&&(!Number.isInteger(a)||!Number.isInteger(c)||a<0||c<0||a+c!==count))
+      throw new ApiError(400,'Adult and child counts must match the allocated guest count for '+suite.name+'.');
+  }
+}
 function importPermission(staffUser) {
   if (staffUser.role !== 'admin') throw new ApiError(403,'NightsBridge imports are restricted to Administrators only.');
 }
@@ -53,6 +66,7 @@ export async function onRequestPost({request,env}){
         if((booking.importedBy??null)!==(old?.booking_data?.importedBy??null)||importHistory(booking)!==importHistory(old?.booking_data))
           throw new ApiError(403,'NightsBridge imports are restricted to Administrators only.');
       }
+      assertOccupancy(booking,old?.booking_data);
       if(!old){
         if(oldNbid!==booking.nbid)throw new ApiError(409,'The original reservation no longer exists.');
         const {error}=await client.from('bookings').insert({nbid:booking.nbid,booking_data:booking});
@@ -69,7 +83,7 @@ export async function onRequestPost({request,env}){
     if(action==='import-insert'){
       const {bookings}=input;
       if(!Array.isArray(bookings)||!bookings.length||bookings.length>40)throw new ApiError(400,'Import a batch of 1 to 40 reservations.');
-      bookings.forEach(assertBooking);
+      bookings.forEach(booking=>{assertBooking(booking);assertOccupancy(booking);});
       const {data,error}=await client.from('bookings').insert(bookings.map(b=>({nbid:b.nbid,booking_data:b}))).select('nbid,updated_at');
       if(error)dbError(error);
       if(data?.length!==bookings.length)throw new ApiError(409,'Could not verify every new booking. Retry the import.');

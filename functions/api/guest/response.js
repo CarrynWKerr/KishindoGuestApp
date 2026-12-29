@@ -1,6 +1,7 @@
 import '../../../common/completion.js';
-const { evaluateSuiteCompletion } = globalThis.KishindoCompletion;
+const { evaluateSuiteCompletion, suiteCapacity } = globalThis.KishindoCompletion;
 import {
+  ApiError,
   assertSameOrigin,
   errorResponse,
   jsonResponse,
@@ -42,6 +43,18 @@ export async function onRequestPost({ request, env }) {
     const session = await requireGuestSession(request, supabase);
     const data = await parseJsonRequest(request);
     const response = validateGuestResponse(data);
+    const capacity=suiteCapacity(session.suite);
+    const invalid=Object.entries(response).filter(([key,value])=>{
+      const match=/^(?:Guest([3-4])|HasGuest([3-4]))/.exec(key);
+      if(!match||Number(match[1]||match[2])<=capacity)return false;
+      return key.startsWith('HasGuest')?value==='Yes':value!==null&&value!==''&&value!==undefined;
+    });
+    if(invalid.length){
+      const {data:existing,error}=await supabase.from('responses').select('response_data').eq('nbid',session.nbid).eq('suite',session.suite).maybeSingle();
+      if(error)throw error;
+      if(invalid.some(([key,value])=>JSON.stringify(existing?.response_data?.[key])!==JSON.stringify(value)))
+        throw new ApiError(400,'This suite accommodates no more than '+capacity+' guests. Contact Reservations if the allocation needs to change.');
+    }
     // The browser cannot mark an unfinished suite complete by forging isComplete.
     const completion = evaluateSuiteCompletion(session.booking,session.suiteRecord,response);
     const isComplete = completion.status === 'Complete';

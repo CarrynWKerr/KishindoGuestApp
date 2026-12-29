@@ -43,6 +43,35 @@
     }
     return 1;
   }
+  const suiteCapacity = name => ['Tibo','Ussuri'].includes(name) ? 4 : 2;
+  function guestType(value) {
+    const type=String(value??'').trim().toLowerCase();
+    return /^(adult|adults)$/.test(type)?'Adult':/^(child|children|kid|kids|infant)$/.test(type)?'Child':'';
+  }
+  function suiteOccupancy(booking,suite,response={}) {
+    const allocated=allocatedGuestCount(booking,suite);
+    let count=allocated;
+    for(let i=2;i<=suiteCapacity(suite?.name);i++)
+      if(isYes(response['HasGuest'+i])||realText(response['Guest'+i+'FullName']))count=Math.max(count,i);
+    let adults=0,children=0;
+    for(let i=1;i<=Math.min(count,4);i++){
+      const type=guestType(response['Guest'+i+'Type']);
+      if(type==='Adult')adults++;if(type==='Child')children++;
+    }
+    const a=suite?.adultCount,c=suite?.childCount;
+    if(adults+children<count && Number.isInteger(a)&&Number.isInteger(c)&&a>=adults&&c>=children&&a+c===count){adults=a;children=c;}
+    return {count,adults,children,unknown:Math.max(0,count-adults-children)};
+  }
+  function occupancyLabel({count,adults,children,unknown}) {
+    if(unknown===count)return count+' '+(count===1?'guest':'guests')+' (adult/child breakdown unconfirmed)';
+    return [adults?adults+' '+(adults===1?'adult':'adults'):'',children?children+' '+(children===1?'child':'children'):'',unknown?unknown+' unclassified':''].filter(Boolean).join(' + ');
+  }
+  function bedLabel(booking,suite,response={}) {
+    const count=suiteOccupancy(booking,suite,response).count;
+    const main=response.RoomConfiguration||suite.bedConfig||'TBC';
+    const extras=Math.max(0,Math.min(count,suiteCapacity(suite.name))-2);
+    return main+(extras?' + '+extras+' day '+(extras===1?'bed':'beds'):'');
+  }
   function evaluateSuiteCompletion(booking = {}, suite = {}, response = null) {
     const form = response || {};
     const outstanding = [];
@@ -60,8 +89,8 @@
       if (hasName || isYes(form[`HasGuest${i}`])) declaredCount=i;
     }
     const count = Math.min(4,Math.max(bookedCount,declaredCount));
-    const capacity = suite.name==='Zaria'?2:suite.name==='Tibo'?3:4;
-    if (bookedCount>4) requireField('guestCount','Allocated guest count exceeds the four-guest form limit; contact Reservations','sec-names',false);
+    const capacity = suiteCapacity(suite.name);
+    if (Math.max(bookedCount,declaredCount)>capacity) requireField('guestCount','Guest count exceeds suite capacity; contact Reservations','sec-names',false);
     requireField('PrimaryEmail','Primary contact email','sec-welcome',
       typeof form.PrimaryEmail==='string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.PrimaryEmail.trim()));
     requireField('BookingAgency','Booking agency (or N/A)','sec-welcome',answeredText(form.BookingAgency));
@@ -76,6 +105,7 @@
       if (i>1) requireField(`HasGuest${i}`,label('confirm guest sharing the suite'),'sec-names',isYes(form[`HasGuest${i}`]),i);
       requireField(field('FullName'),label('full name'),'sec-names',
         validDetail(form[field('FullName')]) || (validDetail(form[field('FirstName')])&&validDetail(form[field('Surname')])),i);
+      requireField(field('Type'),label('adult or child'),'sec-names',Boolean(guestType(form[field('Type')])),i);
       requireField(field('VisitedBefore'),label('previous visit — Yes or No'),'sec-names',explicitYesNo(form[field('VisitedBefore')]),i);
       if (isYes(form[field('VisitedBefore')])) requireField(field('VisitYear'),label('year of previous visit (or N/A)'),'sec-names',answeredText(form[field('VisitYear')]),i);
       requireField(field('DOB'),label('date of birth'),'sec-dob',
@@ -97,8 +127,8 @@
     // The next occupancy question is visible only if the suite has capacity.
     if (count<capacity) requireField(`HasGuest${count+1}`,'Confirm whether another guest is sharing the suite','sec-names',isNo(form[`HasGuest${count+1}`]));
     requireField('RoomConfiguration','Primary suite bedding','sec-room',['King Bed','Twin Beds'].includes(form.RoomConfiguration));
-    if(count>=3 && suite.name!=='Zaria') requireField('Guest3BedConfig','Guest 3: bed arrangement','sec-room',['Dedicated Day Bed (Single Bed)','Dedicated Day Bed (Day Lounge)'].includes(form.Guest3BedConfig),3);
-    if(count>=4 && suite.name==='Ussuri') requireField('Guest4BedConfig','Guest 4: bed arrangement','sec-room',['Second Dedicated Day Bed (Single Bed)','Second Dedicated Day Bed (Day Lounge)'].includes(form.Guest4BedConfig),4);
+    if(count>=3 && capacity>=3) requireField('Guest3BedConfig','Guest 3: bed arrangement','sec-room',form.Guest3BedConfig==='Dedicated Day Bed (Single Bed)',3);
+    if(count>=4 && capacity>=4) requireField('Guest4BedConfig','Guest 4: bed arrangement','sec-room',form.Guest4BedConfig==='Second Dedicated Day Bed (Single Bed)',4);
     const reasons = Array.isArray(form.ReasonsForStay)?form.ReasonsForStay:[form.ReasonsForStay];
     const hasNA=reasons.some(isNotApplicable);
     const hasInterests=reasons.some(validDetail);
@@ -132,5 +162,5 @@
     const hasSavedData=Object.entries(form).some(([key,value])=>!['nbid','suite','Status','updatedAt'].includes(key)&&hasValue(value));
     return {status:outstanding.length===0?'Complete':hasSavedData?'Partial':'Pending',outstanding,required,completed:required-outstanding.length,guestCount:count,bookedCount};
   }
-  root.KishindoCompletion = Object.freeze({evaluateSuiteCompletion,allocatedGuestCount,normalizeFlightTime});
+  root.KishindoCompletion = Object.freeze({evaluateSuiteCompletion,allocatedGuestCount,normalizeFlightTime,suiteCapacity,guestType,suiteOccupancy,occupancyLabel,bedLabel});
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -89,3 +89,17 @@ test('server rejects optimistic import conflicts and preserves earlier data',asy
   assert.equal(m.writes.length,2);
  }finally{globalThis.fetch=original;}
 });
+
+test('staff cannot create over-capacity rooms or contradictory counts; a four-adult Ussuri allocation is valid',async()=>{
+ const original=globalThis.fetch;
+ try{
+  const m=mock('anchor',null);
+  for(const suite of [{name:'Guide',guestCount:3,adultCount:3,childCount:0},{name:'Zaria',guestCount:4,adultCount:2,childCount:2},{name:'Tibo',guestCount:4,adultCount:3,childCount:0}]){
+   const r=await onRequestPost({request:request({action:'save-booking',booking:{...booking,suites:[suite]}}),env});
+   assert.equal(r.status,400);
+  }
+  assert.equal(m.writes.length,0);
+  const r=await onRequestPost({request:request({action:'save-booking',booking:{...booking,suites:[{name:'Ussuri',guestCount:4,adultCount:4,childCount:0}]}}),env});
+  assert.equal(r.status,200);assert.equal(m.writes.length,1);
+ }finally{globalThis.fetch=original;}
+});

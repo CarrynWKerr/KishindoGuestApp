@@ -851,14 +851,14 @@ test('suite flight import does not combine an existing airline with a time from 
 });
 
 function completeOneGuestForm(){
- return {BookingAgency:'N/A',HasGuest2:'No',ReasonsForStay:['N/A'],ReasonsForStayOther:'N/A',EmergencyContactDetails:'N/A',InsuranceDetails:'N/A',AdditionalInformation:'N/A',HowDidYouHear:'N/A',PrimaryEmail:'guest@example.com',CheckInDate:'2027-04-01',CheckOutDate:'2027-04-03',Guest1FullName:'Guest Example',Guest1VisitedBefore:'No',Guest1DOB:'1970-01-01',Guest1Nationality:'Canadian',Guest1HasDiet:'No',Guest1HasMed:'No',RoomConfiguration:'King Bed',TransportMethod:['Transfer'],ArrivalDetails:'Transfer 10:00',DepartureDetails:'Return 09:00',CheckInTime:'14h00',InboundFlightUsed:'No',OutboundFlightUsed:'No',GuestContactNumbers:'000 000 0000'};
+ return {BookingAgency:'N/A',HasGuest2:'No',ReasonsForStay:['N/A'],ReasonsForStayOther:'N/A',EmergencyContactDetails:'N/A',InsuranceDetails:'N/A',AdditionalInformation:'N/A',HowDidYouHear:'N/A',PrimaryEmail:'guest@example.com',CheckInDate:'2027-04-01',CheckOutDate:'2027-04-03',Guest1FullName:'Guest Example',Guest1Type:'Adult',Guest1VisitedBefore:'No',Guest1DOB:'1970-01-01',Guest1Nationality:'Canadian',Guest1HasDiet:'No',Guest1HasMed:'No',RoomConfiguration:'King Bed',TransportMethod:['Transfer'],ArrivalDetails:'Transfer 10:00',DepartureDetails:'Return 09:00',CheckInTime:'14h00',InboundFlightUsed:'No',OutboundFlightUsed:'No',GuestContactNumbers:'000 000 0000'};
 }
 
 test('booking-level checklist groups the exact outstanding fields by suite, named guest and shared fields',()=>{
  const h=harness();
  const b={nbid:'11112222',checkIn:'2027-04-01',checkOut:'2027-04-03',guestCount:3,suites:[{name:'Tibo',guestCount:1},{name:'Ussuri',guestCount:2}]};
  const complete={...completeOneGuestForm(),suite:'Tibo'};
- const partial={...completeOneGuestForm(),suite:'Ussuri',HasGuest2:'Yes',HasGuest3:'No',InboundFlightNumber:'N/A',Guest2FullName:'Other <Guest>',Guest2VisitedBefore:'No',Guest2HasDiet:'No',Guest2HasMed:'No',InboundFlightUsed:'Yes',InboundAirline:'Example Airline'};
+ const partial={...completeOneGuestForm(),suite:'Ussuri',HasGuest2:'Yes',HasGuest3:'No',InboundFlightNumber:'N/A',Guest2FullName:'Other <Guest>',Guest2Type:'Adult',Guest2VisitedBefore:'No',Guest2HasDiet:'No',Guest2HasMed:'No',InboundFlightUsed:'Yes',InboundAirline:'Example Airline'};
  const panel={innerHTML:''};h.doc.getElementById=()=>panel;
  h.renderBookingOutstanding(b,[complete,partial]);
  assert.match(panel.innerHTML,/3 outstanding fields · 1 of 2 suites/);
@@ -1156,4 +1156,25 @@ test('anchor cannot open or execute either import or cancellation path, even whe
  await assert.rejects(h.DataStore.saveImportResponse('87654321','Tibo',{},false),/Administrators only/);
  assert.equal(writes,0);
  assert.ok(h.notices.some(message=>/Cancelling or restoring.*Administrators/.test(message)));
+});
+
+test('confirmation email uses the actual occupancy and additional day beds, without treating every guest as adult',()=>{
+ const h=harness();const preview={textContent:''};
+ h.doc.getElementById=()=>preview;
+ const booking={nbid:'12345678',contactName:'Synthetic Family',checkIn:'2027-04-01',checkOut:'2027-04-03',guestCount:4,suites:[{name:'Ussuri',guestCount:4,adultCount:2,childCount:2,bedConfig:'King Bed'}]};
+ for(const stage of ['provisional','confirmed','outstanding','paid']){
+  h.updateEmailPreview(booking,stage);assert.match(preview.textContent,/2 adults \+ 2 children/);assert.match(preview.textContent,/King Bed \+ 2 day beds/);
+ }
+ booking.suites[0].adultCount=4;booking.suites[0].childCount=0;
+ h.updateEmailPreview(booking,'paid');assert.match(preview.textContent,/4 adults/);
+ delete booking.suites[0].adultCount;delete booking.suites[0].childCount;
+ h.updateEmailPreview(booking,'paid');assert.match(preview.textContent,/4 guests \(adult\/child breakdown unconfirmed\)/);
+});
+test('single-suite import preserves explicit adult and child totals and day-bed count',async()=>{
+ const h=harness();
+ const row=[...sample];row[1]='2 Ussuri';row[17]=2;
+ h.State.pendingParsedColumns=h.detectNightsBridgeColumns([[...headers,'Number of Children'],[...row,2]]);
+ h.State.pendingGuestParsedColumns={nbidIdx:0,dataRows:[]};
+ await h.processNightsBridgeImport();const b=h.bookings[0];
+ assert.equal(b.suites[0].guestCount,4);assert.equal(b.suites[0].adultCount,2);assert.equal(b.suites[0].childCount,2);assert.equal(b.suites[0].extraBedCount,2);
 });

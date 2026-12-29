@@ -2,14 +2,14 @@
 window.SUITE_SPECS = {
   'Tibo': {
     title: 'Tibo (Suite 1)',
-    occupancy: 2,
+    occupancy: 4,
     highlights: 'Wrap-around sun deck, daybed & private lounge',
     amenities: ['En-suite bath & shower', 'Fireplace & gas heater', 'Air cooler', 'Tea & coffee facilities', 'Wi-Fi', 'Hair dryer', 'Digital safe'],
     description: 'Features a panoramic wrap-around sun deck, outdoor daybed, and private lounge offering uninterrupted views of the Free State Karoo wilderness.'
   },
   'Ussuri': {
     title: 'Ussuri (Suite 2)',
-    occupancy: 3,
+    occupancy: 4,
     highlights: 'Canyon balcony, outdoor & indoor shower, daybed lounge',
     amenities: ['Outdoor & indoor shower', 'En-suite bath', 'Fireplace & gas heater', 'Air cooler', 'Wi-Fi & safe', 'Interleading door to Zaria'],
     description: 'Perched over the canyon rim with a dramatic overhanging balcony, outdoor stone shower, daybed lounge, and optional interleading door to Zaria.'
