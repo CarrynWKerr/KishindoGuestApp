@@ -142,7 +142,8 @@
         try {
           this.db = window.supabase.createClient(
             window.KISHINDO_SUPABASE_CONFIG.url.replace(/\/+$/, ''),
-            window.KISHINDO_SUPABASE_CONFIG.anonKey
+            window.KISHINDO_SUPABASE_CONFIG.anonKey,
+            { global: { fetch: (input, init) => fetch(input, {...init,cache:'no-store'}) }, auth: { persistSession: Boolean(document.getElementById('staffAuthScreen')), autoRefreshToken: Boolean(document.getElementById('staffAuthScreen')), detectSessionInUrl: Boolean(document.getElementById('staffAuthScreen')) } }
           );
           this.auth = this.db.auth;
           console.log('[Kishindo] Connected to Supabase.');
@@ -230,6 +231,12 @@
       } finally {
         clearTimeout(timer);
       }
+    },
+
+    async getStaffBooking(nbid) {
+      if (!this.db) return (await this.getBookings()).find(b=>String(b.nbid)===String(nbid)) || null;
+      const row=await this.staffRead(this.db.from('bookings').select('nbid,booking_data').eq('nbid',String(nbid)).maybeSingle());
+      return row ? {...row.booking_data,nbid:String(row.nbid),stage:normalizeBookingStage(row.booking_data.stage)} : null;
     },
 
     async getBookings() {
@@ -1482,7 +1489,9 @@
   }
 
   async function loadStaffDashboard() {
+    const request=State.staffDashboardLoad=(State.staffDashboardLoad||0)+1;
     const snapshot = await DataStore.getExportSnapshot();
+    if(request!==State.staffDashboardLoad)return;
     const bookings=sortBookingsForDashboard(snapshot.bookings.map(row=>({...row.booking_data,nbid:String(row.nbid),stage:normalizeBookingStage(row.booking_data.stage)})));
     const responses=new Map(snapshot.responses.map(row=>[exportPairKey(row.nbid,row.suite),row.response_data]));
     State.staffCompletion=new Map();
@@ -1550,12 +1559,25 @@
     listEl.querySelectorAll('[data-booking-nbid]').forEach(card=>card.addEventListener('click',()=>window.KishindoApp.openBookingDetail(card.dataset.bookingNbid)));
   }
 
-  async function openBookingDetail(nbid) {
-    const booking = State.staffBookings.find(b => String(b.nbid) === String(nbid));
-    if (!booking) return;
+  function staffHistory(nbid, mode='push') {
+    if(!window.history || !window.history.replaceState)return;
+    const prev=window.history.state?.kishindoStaffView;
+    if(mode==='none')return;
+    const next={nbid:nbid==null?null:String(nbid)};
+    if(mode==='replace'||!prev||prev.nbid===next.nbid)window.history.replaceState({...window.history.state,kishindoStaffView:next},'');
+    else window.history.pushState({...window.history.state,kishindoStaffView:next},'');
+  }
+  function detailControlsDisabled(disabled) {
+    const detail=document.getElementById('staffBookingDetail');
+    for(const button of detail?.querySelectorAll?.('button:not([data-staff-back]):not([data-retry-outstanding])')||[])button.disabled=disabled;
+  }
+  async function openBookingDetail(nbid, historyMode='push') {
+    if(!window.KishindoApp.currentStaffRole)return;
+    staffHistory(nbid,historyMode);
+    State.staffDashboardLoad=(State.staffDashboardLoad||0)+1;
     State.selectedBookingNBID = nbid;
     const loadID=State.staffDetailLoad=(State.staffDetailLoad||0)+1;
-    const isCurrent=()=>State.staffDetailLoad===loadID && String(State.selectedBookingNBID)===String(nbid);
+    const isCurrent=()=>State.staffDetailLoad===loadID && String(State.selectedBookingNBID)===String(nbid) && Boolean(window.KishindoApp.currentStaffRole);
     const panel=document.getElementById('bookingOutstandingPanel');
     if(panel)panel.innerHTML='<p class="outstanding-message" role="status">Checking outstanding guest information…</p>';
     // Never leave the previous reservation's guest details visible during loading.
@@ -1567,6 +1589,25 @@
     const detailEl = document.getElementById('staffBookingDetail');
     detailEl.style.display = 'block';
     window.scrollTo?.(0,0);
+    detailControlsDisabled(true);
+    for(const id of ['detailNbidTitle','detailStayInfo','detailStageBadge','detailAuditTrail','detailAgentRow','detailContactRow']){
+      const node=document.getElementById(id);if(node)node.textContent='';
+    }
+    const titleEl=document.getElementById('detailNbidTitle');if(titleEl)titleEl.textContent='Loading reservation…';
+    let booking;
+    try {
+      booking=await DataStore.getStaffBooking(nbid);
+      if(!isCurrent())return;
+      if(!booking)throw new Error('This reservation no longer exists or is not available.');
+      const index=State.staffBookings.findIndex(b=>String(b.nbid)===String(nbid));
+      if(index>=0)State.staffBookings[index]=booking;else State.staffBookings.push(booking);
+    } catch(error) {
+      if(!isCurrent())return;
+      if(panel)panel.innerHTML='<p class="outstanding-message" role="alert">Reservation could not be loaded. <button type="button" class="btn btn-outline btn-sm" data-retry-outstanding>Retry</button></p>';
+      panel?.querySelector('[data-retry-outstanding]')?.addEventListener('click',()=>openBookingDetail(nbid,'none'));
+      if(titleEl)titleEl.textContent='Reservation unavailable';
+      return;
+    }
 
     document.getElementById('detailNbidTitle').textContent = `Booking NBID ${booking.nbid}${booking.customerNumber ? ` (Client #${booking.customerNumber})` : ''} — ${booking.contactName}`;
     document.getElementById('detailStayInfo').textContent = `${formatDate(booking.checkIn)} to ${formatDate(booking.checkOut)} (${booking.nights} nights) · ${occupancyLabel(bookingOccupancy(booking))} · ${booking.bookingType}${booking.customerNumber ? ` · Client No: ${booking.customerNumber}` : ''}`;
@@ -1646,7 +1687,7 @@
     }catch(error){
       if(!isCurrent())return;
       if(panel)panel.innerHTML='<p class="outstanding-message" role="alert">Guest information could not be loaded. <button type="button" class="btn btn-outline btn-sm" data-retry-outstanding>Retry</button></p>';
-      panel?.querySelector('[data-retry-outstanding]')?.addEventListener('click',()=>openBookingDetail(nbid));
+      panel?.querySelector('[data-retry-outstanding]')?.addEventListener('click',()=>openBookingDetail(nbid,'none'));
       console.error('[Kishindo] Booking guest information could not be loaded:',error?.message||'Database error');
       return;
     }
@@ -1680,6 +1721,7 @@
 
     // Render Detailed Rooming Cards
     renderRoomingDetailCards(booking, responses);
+    detailControlsDisabled(false);
   }
 
   function renderBookingOutstanding(booking,responses) {
@@ -1720,10 +1762,23 @@
     }).join('');
   }
 
-  function closeBookingDetail() {
+  async function closeBookingDetail(historyMode='replace') {
+    if(!window.KishindoApp.currentStaffRole)return;
     State.staffDetailLoad=(State.staffDetailLoad||0)+1;
+    State.selectedBookingNBID=null;
+    staffHistory(null,historyMode);
     document.getElementById('staffBookingDetail').style.display = 'none';
     document.getElementById('staffDashboardMain').style.display = 'block';
+    const list=document.getElementById('staffBookingsList');
+    if(list)list.innerHTML='<p role="status" style="padding:24px;">Refreshing reservations and guest information…</p>';
+    const expected=(State.staffDashboardLoad||0)+1;
+    try { await loadStaffDashboard(); }
+    catch(error) {
+      if(State.staffDashboardLoad!==expected||State.selectedBookingNBID!=null||!window.KishindoApp.currentStaffRole)return;
+      if(list)list.innerHTML='<p role="alert" style="padding:24px;">Reservations could not refresh. Your session has been retained. <button type="button" class="btn btn-outline btn-sm" data-retry-dashboard>Retry</button></p>';
+      list?.querySelector('[data-retry-dashboard]')?.addEventListener('click',()=>closeBookingDetail('none'));
+      console.error('[Kishindo] Reservation refresh failed:',error?.message||'Database error');
+    }
   }
 
   function buildOperationsSummary(booking, responses) {
@@ -2364,6 +2419,57 @@ https://kishindowild.com/`;
     } catch(e) { return dStr; }
   }
 
+  // Authentication is restored from the SDK session, then verified with Auth
+  // and the authoritative staff role. No password or trusted role is persisted.
+  function applyStaffIdentity(email,role,displayName) {
+    const app=window.KishindoApp;
+    app.currentStaffRole=role;app.currentStaffEmail=email;app.currentStaffName=displayName;
+    const rolePill=document.getElementById('staffUserRolePill');
+    if(rolePill){rolePill.textContent=displayName+' · '+(role==='admin'?'Admin Role':'Anchor Role');rolePill.className='badge-status '+(role==='admin'?'badge-confirmed':'badge-partial');rolePill.style.display='inline-block';}
+    const logoutBtn=document.getElementById('headerLogoutBtn');if(logoutBtn)logoutBtn.style.display='inline-block';
+    for(const id of ['importNightsBridgeBtn','manageTeamBtn','clearAllBookingsBtn']){const el=document.getElementById(id);if(el)el.style.display=role==='admin'?'inline-flex':'none';}
+  }
+  function clearStaffIdentity() {
+    const app=window.KishindoApp;app.currentStaffRole=null;app.currentStaffEmail=null;app.currentStaffName=null;
+    State.staffDetailLoad=(State.staffDetailLoad||0)+1;State.staffDashboardLoad=(State.staffDashboardLoad||0)+1;
+    State.selectedBookingNBID=null;State.staffBookings=[];State.staffCompletion=new Map();State.staffResponseCache=new Map();
+    for(const id of ['staffUserRolePill','headerLogoutBtn','importNightsBridgeBtn','manageTeamBtn','clearAllBookingsBtn']){const el=document.getElementById(id);if(el)el.style.display='none';}
+    const password=document.getElementById('staffPassword');if(password)password.value='';
+    for(const id of ['staffBookingsList','opsSummaryOutput','emailPreviewOutput','roomingDetailsContainer','bookingOutstandingPanel']){const el=document.getElementById(id);if(el)el.textContent='';}
+    document.querySelectorAll('.modal-overlay.active').forEach(el=>el.classList.remove('active'));
+    staffHistory(null,'replace');showScreen('staffAuthScreen');
+  }
+  async function activateStaff(email,role,name,restoreView=false) {
+    applyStaffIdentity(email,role,name);
+    const nbid=restoreView?window.history?.state?.kishindoStaffView?.nbid:null;
+    showScreen('staffDashboardScreen');
+    if(nbid)await openBookingDetail(nbid,'none');else await closeBookingDetail('replace');
+  }
+  async function restoreStaffSession() {
+    if(!DataStore.auth)return false;
+    const restoreId=State.staffAuthRestore=(State.staffAuthRestore||0)+1;
+    const errEl=document.getElementById('staffAuthError');
+    try{
+      if(errEl)errEl.textContent='Checking your saved staff session…';
+      const {data:{session},error}=await DataStore.auth.getSession();
+      if(error)throw error;
+      if(!session){if(errEl)errEl.textContent='';return false;}
+      const verified=await DataStore.auth.getUser();
+      if(verified.error)throw verified.error;
+      const user=verified.data?.user;
+      if(!user?.email)throw Error('Sign in again to verify your staff account.');
+      const email=user.email.toLowerCase(),record=await DataStore.getStaffUser(email);
+      if(State.staffAuthRestore!==restoreId)return false;
+      if(!['admin','anchor'].includes(record?.role)){await DataStore.auth.signOut({scope:'local'});clearStaffIdentity();if(errEl)errEl.textContent='This account has not been granted staff access.';return false;}
+      if(errEl)errEl.textContent='';await activateStaff(email,record.role,record.name||email,true);return true;
+    }catch(error){
+      if(State.staffAuthRestore!==restoreId)return false;
+      console.error('[Kishindo] Staff session check failed:',error?.message||'Auth error');
+      if(errEl){errEl.textContent='Could not verify the saved staff session. Check your connection and retry; you have not been logged out.';const retry=document.createElement('button');retry.type='button';retry.className='btn btn-outline btn-sm';retry.textContent='Retry saved session';retry.addEventListener('click',restoreStaffSession);errEl.appendChild(retry);}
+      return false;
+    }
+  }
+
   // ── 10. DOM Wireup ──
   document.addEventListener('DOMContentLoaded', () => {
     if (document.getElementById('staffAuthScreen') && !DataStore.isLocalDevelopment() && !DataStore.isSupabaseConfigured()) {
@@ -2377,9 +2483,7 @@ https://kishindowild.com/`;
       DataStore.initializationError = error;
     }
     const recoveryParams = new URLSearchParams(window.location.hash.slice(1));
-    if (recoveryParams.get('type') === 'recovery' && document.getElementById('staffPasswordRecoveryScreen')) {
-      showScreen('staffPasswordRecoveryScreen');
-    }
+    const isRecovery=recoveryParams.get('type')==='recovery' && Boolean(document.getElementById('staffPasswordRecoveryScreen'));
 
     // Setup PIN box auto-tabbing
     document.querySelectorAll('.pin-inputs').forEach(group => {
@@ -2454,7 +2558,24 @@ https://kishindowild.com/`;
 
     // Check if running on staff.html portal
     if (document.getElementById('staffAuthScreen')) {
-      showScreen('staffAuthScreen');
+      if(isRecovery)showScreen('staffPasswordRecoveryScreen');
+      else {showScreen('staffAuthScreen');void restoreStaffSession();}
+      // Cross-tab sign-out clears displayed personal information; token refresh
+      // is handled by Supabase without changing or re-rendering the current view.
+      DataStore.auth?.onAuthStateChange((event)=>{
+        if(event==='PASSWORD_RECOVERY'){State.staffAuthRestore=(State.staffAuthRestore||0)+1;showScreen('staffPasswordRecoveryScreen');}
+        if(event==='SIGNED_OUT'){State.staffAuthRestore=(State.staffAuthRestore||0)+1;clearStaffIdentity();}
+      });
+      window.addEventListener('popstate',()=>{
+        if(!window.KishindoApp.currentStaffRole)return;
+        const nbid=window.history.state?.kishindoStaffView?.nbid;
+        if(nbid)void openBookingDetail(nbid,'none');else void closeBookingDetail('none');
+      });
+      window.addEventListener('pageshow',event=>{
+        if(!event.persisted||!window.KishindoApp.currentStaffRole)return;
+        const nbid=State.selectedBookingNBID;
+        if(nbid)void openBookingDetail(nbid,'none');else void closeBookingDetail('none');
+      });
       if (window.KishindoApp.toggleNewBookingAgentFields) window.KishindoApp.toggleNewBookingAgentFields();
       if (window.KishindoApp.toggleEditBookingAgentFields) window.KishindoApp.toggleEditBookingAgentFields();
     }
@@ -2721,8 +2842,7 @@ https://kishindowild.com/`;
     if (!confirm(confirmMsg)) return;
 
     await DataStore.deleteBooking(nbid);
-    closeBookingDetail();
-    await loadStaffDashboard();
+    await closeBookingDetail();
     alert(`Booking ${nbid} has been permanently deleted.`);
   }
 
@@ -4279,7 +4399,7 @@ Some earlier records may already have been saved. Correct the issue, then retry 
         await DataStore.clearAllBookings();
         await loadStaffDashboard();
         if (State.staffBookings.length !== 0) throw new Error("Reservations remain in the database. The clear operation could not be verified.");
-        closeBookingDetail();
+        await closeBookingDetail();
         report("All bookings and associated guest responses were cleared. Staff accounts were preserved.");
         alert("All bookings and guest pre-arrival responses have been cleared.");
       } catch (error) {
@@ -4578,6 +4698,7 @@ Some earlier records may already have been saved. Correct the issue, then retry 
     },
 
     async handleStaffLoginEmail() {
+      State.staffAuthRestore=(State.staffAuthRestore||0)+1;
       const email = document.getElementById('staffEmail')?.value.trim().toLowerCase();
       const pw = document.getElementById('staffPassword')?.value;
       const errEl = document.getElementById('staffAuthError');
@@ -4658,42 +4779,10 @@ Some earlier records may already have been saved. Correct the issue, then retry 
         return;
       }
 
-      window.KishindoApp.currentStaffRole = role;
-      window.KishindoApp.currentStaffEmail = email;
-      window.KishindoApp.currentStaffName = displayName;
-
-      // Update UI role badge
-      const rolePill = document.getElementById('staffUserRolePill');
-      if (rolePill) {
-        rolePill.textContent = `${displayName} · ${role === 'admin' ? 'Admin Role' : 'Anchor Role'}`;
-        rolePill.className = `badge-status ${role === 'admin' ? 'badge-confirmed' : 'badge-partial'}`;
-        rolePill.style.display = 'inline-block';
-      }
-
-      const logoutBtn = document.getElementById('headerLogoutBtn');
-      if (logoutBtn) logoutBtn.style.display = 'inline-block';
-
-      // Admin-only buttons visibility
-      const importBtn=document.getElementById("importNightsBridgeBtn");
-      if(importBtn)importBtn.style.display=isStaffAdmin()?"inline-flex":"none";
-      const manageBtn = document.getElementById('manageTeamBtn');
-      if (manageBtn) manageBtn.style.display = role === 'admin' ? 'inline-flex' : 'none';
-      const clearDbBtn = document.getElementById('clearAllBookingsBtn');
-      if (clearDbBtn) clearDbBtn.style.display = role === 'admin' ? 'inline-flex' : 'none';
-
-      try {
-        await loadStaffDashboard();
-        showScreen('staffDashboardScreen');
-      } catch (error) {
-        console.error('[Kishindo] Could not load the staff dashboard:', error);
-        window.KishindoApp.currentStaffRole = null;
-        window.KishindoApp.currentStaffEmail = null;
-        window.KishindoApp.currentStaffName = null;
-        if (rolePill) rolePill.style.display = 'none';
-        if (logoutBtn) logoutBtn.style.display = 'none';
-        if (DataStore.auth) await DataStore.auth.signOut().catch(() => {});
-        if (errEl) errEl.textContent = 'Signed in, but the staff dashboard could not load. Please try again.';
-      }
+      // The SDK keeps the verified session on refresh. Only explicit logout,
+      // expiry/revocation or lack of staff access should clear it.
+      const passwordInput=document.getElementById('staffPassword');if(passwordInput)passwordInput.value='';
+      await activateStaff(email,role,displayName,false);
     },
 
     async handleForgotPassword() {
@@ -4845,6 +4934,7 @@ Some earlier records may already have been saved. Correct the issue, then retry 
       State.activeSession = null;
       State.formData = {};
       State.staffBookings=[];
+      State.staffAuthRestore=(State.staffAuthRestore||0)+1;State.staffDashboardLoad=(State.staffDashboardLoad||0)+1;State.selectedBookingNBID=null;
       State.staffDetailLoad=(State.staffDetailLoad||0)+1;
       State.staffCompletion=new Map();
       State.staffResponseCache=new Map();
@@ -4857,10 +4947,8 @@ Some earlier records may already have been saved. Correct the issue, then retry 
       window.KishindoApp.currentStaffEmail = null;
       window.KishindoApp.currentStaffName = null;
       const importBtn=document.getElementById('importNightsBridgeBtn');if(importBtn)importBtn.style.display='none';
-      if (DataStore.auth) {
-        const { error } = await DataStore.auth.signOut();
-        if (error) console.error('[Kishindo] Supabase sign-out failed:', error);
-      }
+      if(DataStore.auth&&document.getElementById('staffAuthScreen')){const {error}=await DataStore.auth.signOut({scope:'local'});if(error)console.error('[Kishindo] Supabase sign-out failed:',error);}
+      staffHistory(null,'replace');
       document.querySelectorAll('.pin-box').forEach(b => b.value = '');
       if (document.getElementById('staffAuthScreen')) {
         const rolePill = document.getElementById('staffUserRolePill');

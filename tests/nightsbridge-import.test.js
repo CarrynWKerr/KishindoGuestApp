@@ -7,10 +7,10 @@ function harness(options = {}) {
   const storage = new Map();
   const notices = [];
   const doc = { addEventListener() {}, getElementById: () => null };
-  const window = { location: { hostname: 'localhost', origin: 'https://test.example', pathname: '/admin' },scrollTo(){} };
+  const window = { __keepDashboard:options.keepDashboard, location: { hostname: 'localhost', origin: 'https://test.example', pathname: '/admin' },scrollTo(){} };
   const source = readFileSync(new URL('../common/completion.js', import.meta.url), 'utf8') + "\n" + readFileSync(new URL('../app.js', import.meta.url), 'utf8').replace(/\}\)\(\);\s*$/, `
-    window.__test = { detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview, paymentDates, provisionalPaymentSchedule, kishindoToday, buildOperationsSummary, renderRoomingDetailCards, renderBookingOutstanding, syncStaffOccupancy, scheduleGuestAutosave, runGuestAutosave, buildImportRoster, resetGuestFormFields, syncInterestChoices, syncSelfDriveField, fillImportField, fillMissingStay, generatePin, suitePinInventory, allocateSuitePins, duplicateSuitePinGroups, buildFullExport, createFullExportWorkbook, downloadJSON };
-    loadStaffDashboard = async () => { State.staffBookings = await DataStore.getBookings(); };
+    window.__test = { restoreStaffSession, closeBookingDetail, loadStaffDashboard, detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview, paymentDates, provisionalPaymentSchedule, kishindoToday, buildOperationsSummary, renderRoomingDetailCards, renderBookingOutstanding, syncStaffOccupancy, scheduleGuestAutosave, runGuestAutosave, buildImportRoster, resetGuestFormFields, syncInterestChoices, syncSelfDriveField, fillImportField, fillMissingStay, generatePin, suitePinInventory, allocateSuitePins, duplicateSuitePinGroups, buildFullExport, createFullExportWorkbook, downloadJSON };
+    if (!window.__keepDashboard) loadStaffDashboard = async () => { State.staffBookings = await DataStore.getBookings(); };
     closeNightsBridgeModal = () => {};
   })();`);
   vm.runInNewContext(source, {window, document: doc, console, URL, setTimeout:options.setTimeout||setTimeout, clearTimeout:options.clearTimeout||clearTimeout, crypto: options.crypto || globalThis.crypto, confirm: options.confirm || (()=>false), alert: m => notices.push(m), localStorage: {getItem: k=>storage.get(k), setItem: (k,v)=>storage.set(k,v)}});
@@ -900,7 +900,7 @@ test('opening a booking loads fresh answers and prevents a slow old booking from
  const h=harness();
  const a={nbid:'11112222',contactName:'First Booking',checkIn:'2027-04-01',checkOut:'2027-04-03',guestCount:1,suites:[{name:'Tibo',guestCount:1}]};
  const b={...a,nbid:'11113333',contactName:'Second Booking',suites:[{name:'Ussuri',guestCount:1}]};
- h.State.staffBookings=[a,b];
+ h.State.staffBookings=[a,b];h.bookings.push(a,b);
  const els=new Map();
  h.doc.getElementById=id=>{
    if(!els.has(id))els.set(id,{textContent:'',innerHTML:'',style:{},querySelectorAll:()=>[],querySelector:()=>null});
@@ -910,7 +910,7 @@ test('opening a booking loads fresh answers and prevents a slow old booking from
  let firstResolve;
  h.DataStore.getResponse=(id,suite)=>id===a.nbid?new Promise(resolve=>{firstResolve=resolve;}):Promise.resolve({...completeOneGuestForm(),Guest1Nationality:'',suite});
  const openingFirst=h.app.openBookingDetail(a.nbid);
- await Promise.resolve();
+ while(!firstResolve)await Promise.resolve();
  assert.match(els.get('bookingOutstandingPanel').innerHTML,/Checking outstanding/);
  await h.app.openBookingDetail(b.nbid);
  assert.match(els.get('bookingOutstandingPanel').innerHTML,/Ussuri/);
@@ -925,7 +925,7 @@ test('opening a booking loads fresh answers and prevents a slow old booking from
 
 test('booking response-load error gives an explicit retry instead of an incorrect completion claim',async()=>{
  const h=harness(),b={nbid:'11112222',contactName:'Test Booking',checkIn:'2027-04-01',checkOut:'2027-04-03',guestCount:1,suites:[{name:'Tibo',guestCount:1}]};
- h.State.staffBookings=[b];
+ h.State.staffBookings=[b];h.bookings.push(b);
  const els=new Map();
  h.doc.getElementById=id=>{
    if(!els.has(id))els.set(id,{textContent:'previous',innerHTML:'',style:{},querySelectorAll:()=>[],querySelector:()=>null});
@@ -1250,5 +1250,45 @@ test('staff suite allocation shows a read-only day-bed field for Tibo and Ussuri
  for(const file of ['admin.html','administrator.html','staff.html']){
    const html=readFileSync(new URL('../'+file,import.meta.url),'utf8');
    for(const prefix of ['nb','eb'])for(let i=1;i<=4;i++)assert.match(html,new RegExp(`id="${prefix}_daybeds_${i}" type="text" readonly`));
+ }
+});
+
+function staffRefreshHarness(){
+ const h=harness({keepDashboard:true}),elements=new Map();h.DataStore.getAllResponses=async()=>Object.fromEntries(h.responses);
+ h.doc.getElementById=id=>{if(!elements.has(id))elements.set(id,{style:{},textContent:'',innerHTML:'',hidden:false,disabled:false,querySelectorAll:()=>[],querySelector:()=>null,classList:{add(){},remove(){}}});return elements.get(id)};
+ h.doc.querySelectorAll=()=>[];
+ return {h,elements};
+}
+test('staff returning to dashboard reloads all guest answers and recomputes completion',async()=>{
+ const {h,elements}=staffRefreshHarness();
+ const b={nbid:'99991111',contactName:'Original name',checkIn:'2027-04-01',checkOut:'2027-04-03',guestCount:1,suites:[{name:'Tibo',guestCount:1}]};
+ h.bookings.push(b);
+ await h.loadStaffDashboard();
+ assert.match(elements.get('staffBookingsList').innerHTML,/Pending/);
+ h.responses.set(b.nbid+'_Tibo',{...completeOneGuestForm(),nbid:b.nbid,suite:'Tibo'});
+ h.bookings[0]={...b,contactName:'Updated name'};
+ h.State.selectedBookingNBID=b.nbid;
+ await h.closeBookingDetail();
+ assert.equal(h.State.staffBookings[0].contactName,'Updated name');
+ assert.equal(h.State.staffCompletion.get(JSON.stringify([b.nbid,'Tibo'])).status,'Complete');
+ assert.match(elements.get('staffBookingsList').innerHTML,/Updated name/);
+});
+test('opening a booking reloads reservation metadata as well as answers',async()=>{
+ const {h,elements}=staffRefreshHarness(),b={nbid:'99991112',contactName:'Old name',checkIn:'2027-04-01',checkOut:'2027-04-03',guestCount:1,suites:[{name:'Tibo',guestCount:1}]};
+ h.State.staffBookings=[b];h.bookings.push({...b,contactName:'Fresh name'});
+ h.responses.set(b.nbid+'_Tibo',{...completeOneGuestForm()});
+ await h.app.openBookingDetail(b.nbid);
+ assert.match(elements.get('detailNbidTitle').textContent,/Fresh name/);
+ assert.equal(h.State.staffBookings[0].contactName,'Fresh name');
+});
+test('saved session is restored for admins and anchors using verified server role, without a new password sign-in',async()=>{
+ for(const role of ['admin','anchor']){
+  const {h,elements}=staffRefreshHarness();let signouts=0;
+  h.DataStore.auth={getSession:async()=>({data:{session:{access_token:'synthetic'}}}),getUser:async()=>({data:{user:{email:'example@example.invalid'}}}),signOut:async()=>{signouts++}};
+  h.DataStore.getStaffUser=async()=>({role,name:'Synthetic Staff'});
+  assert.equal(await h.restoreStaffSession(),true);
+  assert.equal(h.app.currentStaffRole,role);
+  assert.equal(elements.get('importNightsBridgeBtn').style.display,role==='admin'?'inline-flex':'none');
+  assert.equal(signouts,0);
  }
 });
