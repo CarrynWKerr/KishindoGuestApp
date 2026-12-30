@@ -865,10 +865,10 @@ test('booking-level checklist groups the exact outstanding fields by suite, name
  assert.match(panel.innerHTML,/Tibo<\/span><span class="badge-status badge-complete">Complete/);
  assert.match(panel.innerHTML,/Ussuri<\/span><span class="badge-status badge-partial">Partial · 3 outstanding/);
  assert.match(panel.innerHTML,/Guest 2 — Other &lt;Guest&gt; · 2 outstanding/);
- assert.match(panel.innerHTML,/<li>date of birth<\/li>/);
- assert.match(panel.innerHTML,/<li>nationality<\/li>/);
+ assert.match(panel.innerHTML,/data-guest-field="Guest2DOB">date of birth/);
+ assert.match(panel.innerHTML,/data-guest-field="Guest2Nationality">nationality/);
  assert.match(panel.innerHTML,/Suite \/ shared information · 1 outstanding/);
- assert.match(panel.innerHTML,/<li>Inbound scheduled arrival time<\/li>/);
+ assert.match(panel.innerHTML,/data-guest-field="InboundFlightTime">Inbound scheduled arrival time/);
  assert.doesNotMatch(panel.innerHTML,/<details class="outstanding-suite"(?! open)/);
 });
 
@@ -1291,4 +1291,11 @@ test('saved session is restored for admins and anchors using verified server rol
   assert.equal(elements.get('importNightsBridgeBtn').style.display,role==='admin'?'inline-flex':'none');
   assert.equal(signouts,0);
  }
+});
+
+test('missing-field links are admin-only; anchor sees exact read-only labels',()=>{
+ const h=harness(),panel={innerHTML:''};h.doc.getElementById=()=>panel;
+ const booking={nbid:'1234',stage:'Confirmed',suites:[{name:'Tibo',guestCount:1}]};
+ h.renderBookingOutstanding(booking,[]);assert.match(panel.innerHTML,/data-guest-field="Guest1DOB"/);
+ h.app.currentStaffRole='anchor';h.renderBookingOutstanding(booking,[]);assert.doesNotMatch(panel.innerHTML,/data-guest-field=/);assert.match(panel.innerHTML,/<li>date of birth<\/li>/);
 });

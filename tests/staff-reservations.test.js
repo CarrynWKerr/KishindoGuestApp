@@ -21,6 +21,7 @@ function mock(role,old={...booking},options={}){
       requests++;
       return Response.json(old?[{booking_data:old,updated_at:version}]:[]);
     }
+    if(u.pathname==='/rest/v1/responses'&&method==='GET')return Response.json(options.response?[{response_data:options.response,updated_at:version}]:[]);
     if(['/rest/v1/bookings','/rest/v1/responses'].includes(u.pathname)){
       writes.push({method,path:u.pathname,search:u.search,body:JSON.parse(init.body)});
       if(options.conflict)return Response.json([]);
@@ -101,5 +102,18 @@ test('staff cannot create over-capacity rooms or contradictory counts; a four-ad
   assert.equal(m.writes.length,0);
   const r=await onRequestPost({request:request({action:'save-booking',booking:{...booking,suites:[{name:'Ussuri',guestCount:4,adultCount:4,childCount:0}]}}),env});
   assert.equal(r.status,200);assert.equal(m.writes.length,1);
+ }finally{globalThis.fetch=original;}
+});
+
+test('guest edit is admin-only, merges only changed fields and rejects stale versions',async()=>{
+ const original=globalThis.fetch;
+ try{
+  const body={action:'edit-response',nbid:booking.nbid,suite:'Tibo',version,patch:{Guest1Nationality:'Canadian'}};
+  let m=mock('anchor',booking,{response:{Guest1FullName:'Synthetic Guest'}});let r=await onRequestPost({request:request(body),env});assert.equal(r.status,403);assert.equal(m.writes.length,0);
+  m=mock('admin',booking,{response:{Guest1FullName:'Synthetic Guest',Guest1MedicalConditions:'Synthetic existing detail'}});r=await onRequestPost({request:request(body),env});
+  assert.equal(r.status,200,JSON.stringify(await r.json()));assert.equal(m.writes.length,1);assert.equal(m.writes[0].body.response_data.Guest1FullName,'Synthetic Guest');assert.equal(m.writes[0].body.response_data.Guest1MedicalConditions,'Synthetic existing detail');assert.equal(m.writes[0].body.response_data.Guest1Nationality,'Canadian');assert.match(m.writes[0].search,/updated_at=eq/);
+  m=mock('admin',booking,{response:{Guest1FullName:'Synthetic Guest'}});r=await onRequestPost({request:request({...body,version:'2026-12-01T00:00:00Z'}),env});assert.equal(r.status,409);assert.equal(m.writes.length,0);
+  m=mock('admin',booking,{response:{Guest1FullName:'Synthetic Guest'}});r=await onRequestPost({request:request({...body,patch:{nbid:'other'}}),env});assert.equal(r.status,400);assert.equal(m.writes.length,0);
+  m=mock('admin',booking);r=await onRequestPost({request:request({...body,version:null}),env});assert.equal(r.status,200);assert.equal(m.writes[0].method,'POST');
  }finally{globalThis.fetch=original;}
 });

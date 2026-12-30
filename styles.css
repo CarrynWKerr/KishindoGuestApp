@@ -1040,3 +1040,14 @@ textarea {
   .suite-counts { gap:6px; }
   .suite-counts .field-label { font-size:10px; letter-spacing:.015em; }
 }
+
+/* Administrator-only guest answer editor */
+.staff-missing-field{border:0;background:none;color:inherit;text-decoration:underline;text-underline-offset:3px;padding:0;font:inherit;text-align:left;cursor:pointer}
+.staff-missing-field:hover,.staff-missing-field:focus-visible{color:var(--brand-ochre)}
+.staff-guest-fields{padding:14px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:12px 18px}
+.staff-guest-field textarea,.staff-guest-field input:not([type=checkbox]),.staff-guest-field select{width:100%;font:inherit;padding:10px;border:1px solid var(--border-light);border-radius:var(--radius-sm);box-sizing:border-box;background:white;color:inherit}
+.staff-edit-options{display:grid;gap:7px}
+.staff-edit-options label{font-size:13px;display:flex;align-items:flex-start;gap:7px}
+#editBookingGuestLinks{margin-bottom:18px;padding:16px}
+#editBookingGuestLinks .btn{margin:4px}
+#staffGuestEditorModal .modal-window{max-width:850px}

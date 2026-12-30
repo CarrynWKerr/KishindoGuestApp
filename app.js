@@ -1724,6 +1724,125 @@
     detailControlsDisabled(false);
   }
 
+  // Staff edits are separate from guest submission and reservation metadata.
+  // Only changed fields are sent; a version check protects concurrent edits.
+  let staffGuestEditor=null,staffGuestEditorEpoch=0;
+  function staffGuestFieldGroups(booking,suite,response={}) {
+    const yesNo=['Yes','No'],count=Math.min(suiteCapacity(suite.name),evaluateSuiteCompletion(booking,suite,response).guestCount);
+    const field=(key,label,type='text',options=[])=>({key,label,type,options});
+    const shared=[field('PrimaryEmail','Primary contact email','email'),field('BookingAgency','Booking agency (or N/A)'),field('CheckInDate','Check-in date','date'),field('CheckOutDate','Check-out date','date'),
+      field('RoomConfiguration','Primary suite bedding','select',['King Bed','Twin Beds']),
+      field('ReasonsForStay','Reasons for stay / interests','multi',['Tiger photography','Cheetah photography','General wildlife photography','Bird photography','Professional photography or filming','Learning about tiger and cheetah behaviour','Conservation and wildlife education','A unique wildlife experience','A luxury lodge stay','A peaceful nature escape','A special occasion or celebration','Travelling with a photography group or tour leader','Visiting as part of a wider South African holiday','Returning to Kishindo after a previous visit','N/A']),
+      field('ReasonsForStayOther','Other specific interests (or N/A)','textarea'),field('SpecialOccasions','Celebration details','textarea'),
+      field('TransportMethod','Transport method','multi',['Private Road Shuttle from Bloemfontein','Private Charter Plane arriving in Gariep','Private Helicopter arriving in Gariep','Kishindo Road Shuttle from Gariep','Helicopter Transfer from Bloemfontein','Self-driving']),field('SelfDriveDeparture','Self-driving departure city / town'),
+      field('ArrivalDetails','Arrival information','textarea'),field('InboundFlightUsed','Inbound flight','select',yesNo),field('InboundAirline','Inbound airline / charter operator'),field('InboundFlightNumber','Inbound flight number (or N/A)'),field('InboundFlightTime','Inbound scheduled arrival time','time'),
+      field('DepartureDetails','Departure information','textarea'),field('OutboundFlightUsed','Outbound flight','select',yesNo),field('OutboundAirline','Outbound airline / charter operator'),field('OutboundFlightNumber','Outbound flight number (or N/A)'),field('OutboundFlightTime','Outbound scheduled departure time','time'),
+      field('CheckInTime','Approximate check-in time','select',['14h00','15h00','16h00']),field('GuestContactNumbers','Guest mobile / WhatsApp numbers','textarea'),field('EmergencyContactDetails','Emergency contact details (or N/A)','textarea'),field('InsuranceDetails','Travel insurance details (or N/A)','textarea'),field('AdditionalInformation','Additional requests or notes (or N/A)','textarea'),field('HowDidYouHear','How you heard about Kishindo (or N/A)','textarea')];
+    if(count<suiteCapacity(suite.name))shared.push(field('HasGuest'+(count+1),'Is another guest sharing the suite?','select',yesNo));
+    const groups=[{label:'Suite / shared information',fields:shared}];
+    for(let i=1;i<=count;i++){
+      const prefix='Guest'+i,fields=[];
+      if(i>1)fields.push(field('HasGuest'+i,'Confirm guest sharing the suite','select',yesNo));
+      fields.push(field(prefix+'FullName','Full name'),field(prefix+'Type','Adult or child','select',['Adult','Child']),field(prefix+'VisitedBefore','Previous visit','select',yesNo),field(prefix+'VisitYear','Year of previous visit (or N/A)'),field(prefix+'DOB','Date of birth','date'),field(prefix+'Nationality','Nationality'),field(prefix+'HasDiet','Dietary requirements / food allergies','select',yesNo),field(prefix+'DietaryRequirements','Dietary details','textarea'),field(prefix+'HasMed','Medical conditions / allergies / mobility','select',yesNo),field(prefix+'MedicalConditions','Medical details','textarea'),field(prefix+'ArrivalDetails','Separate guest arrival information','textarea'),field(prefix+'DepartureDetails','Separate guest departure information','textarea'),field(prefix+'InsuranceDetails','Guest-specific insurance (or N/A)','textarea'),field(prefix+'CustomerNumber','Client number'));
+      if(i>=3)fields.push(field(prefix+'BedConfig','Bed arrangement','select',[i===3?'Dedicated Day Bed (Single Bed)':'Second Dedicated Day Bed (Single Bed)']));
+      groups.push({label:'Guest '+i,fields});
+    }
+    return groups;
+  }
+  function staffGuestValue(response,key){
+    if(/^Guest[1-4]FullName$/.test(key)&&!response[key]){
+      const stem=key.replace(/FullName$/,'');return [response[stem+'Prefix'],response[stem+'FirstName'],response[stem+'Surname']].filter(Boolean).join(' ');
+    }
+    return response[key]??'';
+  }
+  function staffGuestPatch(fields,original,values){
+    const patch={};
+    for(const f of fields){
+      const value=values[f.key],before=staffGuestValue(original,f.key);
+      if(JSON.stringify(value)===JSON.stringify(f.type==='multi'?(Array.isArray(before)?before:before?[before]:[]):String(before)))continue;
+      patch[f.key]=value;
+      if(/^Guest[1-4]FullName$/.test(f.key)){
+        const stem=f.key.replace(/FullName$/,'');const parts=splitImportFullName(value);
+        patch[stem+'Prefix']=parts.prefix;patch[stem+'FirstName']=parts.firstName;patch[stem+'Surname']=parts.surname;
+      }
+    }
+    return patch;
+  }
+  function staffGuestControl(f,response){
+    const e=escapeImportHtml,key=e(f.key),value=staffGuestValue(response,f.key);
+    const id='staffGuest_'+key;
+    let control;
+    if(f.type==='select'){
+      const options=[...new Set([...f.options,...(value?[String(value)]:[])])];
+      control='<select id="'+id+'" name="'+key+'"><option value="">— Not answered —</option>'+options.map(v=>'<option value="'+e(v)+'"'+(value===v?' selected':'')+'>'+e(v)+'</option>').join('')+'</select>';
+    }else if(f.type==='multi'){
+      const chosen=Array.isArray(value)?value:value?[value]:[],options=[...new Set([...f.options,...chosen])];
+      control='<div id="'+id+'" class="staff-edit-options">'+options.map(v=>'<label><input type="checkbox" name="'+key+'" value="'+e(v)+'"'+(chosen.includes(v)?' checked':'')+'> '+e(v)+'</label>').join('')+'</div>';
+    }else if(f.type==='textarea')control='<textarea id="'+id+'" name="'+key+'" rows="3">'+e(value)+'</textarea>';
+    else {
+      // Legacy date/time strings that are not browser-compatible must not be silently erased.
+      const type=(f.type==='date'&&value&&!/^\d{4}-\d{2}-\d{2}$/.test(value))||(f.type==='time'&&value&&!/^\d{2}:\d{2}$/.test(value))?'text':f.type;
+      control='<input id="'+id+'" name="'+key+'" type="'+type+'" value="'+e(value)+'">';
+    }
+    return '<div class="field-group staff-guest-field"><label class="field-label" for="'+id+'">'+e(f.label)+'</label>'+control+'</div>';
+  }
+  function closeStaffGuestEditor(){
+    staffGuestEditorEpoch++;staffGuestEditor=null;document.getElementById('staffGuestEditorModal')?.remove?.();
+  }
+  async function openStaffGuestEditor(suiteName,focusField=''){
+    if(!isStaffAdmin())return;
+    if(focusField==='guestCount'){openEditBookingModal();return;}
+    const nbid=String(State.selectedBookingNBID||'');if(!nbid)return;
+    closeStaffGuestEditor();const epoch=staffGuestEditorEpoch;
+    const modal=document.createElement('div');modal.id='staffGuestEditorModal';modal.className='modal-overlay active';modal.style.zIndex='10020';
+    modal.innerHTML='<div class="modal-window" role="dialog" aria-modal="true" aria-label="Edit guest information"><div class="modal-header"><strong>Edit guest information</strong><button type="button" class="btn btn-outline btn-sm" data-close-guest-editor>✕</button></div><div class="modal-body"><p role="status">Loading current guest answers…</p></div></div>';
+    document.body.appendChild(modal);modal.querySelector('[data-close-guest-editor]').onclick=closeStaffGuestEditor;
+    const body=modal.querySelector('.modal-body');
+    try{
+      if(await DataStore.getUserRole()!=='admin')throw Error('Only Administrators can edit guest information.');
+      const booking=await DataStore.getStaffBooking(nbid),suite=booking?.suites?.find(s=>s.name===suiteName);
+      if(!suite||normalizeBookingStage(booking.stage)==='Cancelled')throw Error('This suite is no longer available for editing.');
+      let record;
+      if(DataStore.db){
+        const {data,error}=await DataStore.db.from('responses').select('response_data,updated_at').eq('nbid',nbid).eq('suite',suiteName).maybeSingle();
+        if(error)throw error;record=data;
+      }else{const response=await DataStore.getResponse(nbid,suiteName);record=response?{response_data:response,updated_at:response.updatedAt??null}:null;}
+      if(epoch!==staffGuestEditorEpoch||!isStaffAdmin()||String(State.selectedBookingNBID)!==nbid)return;
+      const original=record?.response_data||{},groups=staffGuestFieldGroups(booking,suite,original),fields=groups.flatMap(g=>g.fields);
+      staffGuestEditor={nbid,suiteName,original,version:record?.updated_at??null,fields,booking,suite};
+      body.innerHTML='<h3>'+escapeImportHtml(suiteName)+'</h3><p>Change only the information you know. Blank or outstanding answers may be completed later. Guest answers are saved separately from reservation changes.</p><form id="staffGuestEditorForm" novalidate>'+groups.map(g=>'<details class="outstanding-suite" open><summary>'+escapeImportHtml(g.label)+'</summary><div class="staff-guest-fields">'+g.fields.map(f=>staffGuestControl(f,original)).join('')+'</div></details>').join('')+'<p id="staffGuestEditorStatus" role="status"></p><div class="actions"><button type="submit" class="btn btn-ochre">Save guest information</button></div></form>';
+      const form=body.querySelector('form');const baseline=new FormData(form);form.onsubmit=async event=>{
+        event.preventDefault();const editor=staffGuestEditor;if(!editor||!isStaffAdmin()||editor.suiteName!==suiteName)return;
+        const status=form.querySelector('#staffGuestEditorStatus'),button=form.querySelector('button[type=submit]'),data=new FormData(form),values={};
+        for(const f of fields){if(f.type==='multi'){
+          // Retain the original order so unrelated multi-select answers are never changed.
+          const checked=data.getAll(f.key),before=staffGuestValue(original,f.key),prior=Array.isArray(before)?before:before?[before]:[];
+          values[f.key]=[...prior.filter(v=>checked.includes(v)),...checked.filter(v=>!prior.includes(v))];
+        }else values[f.key]=String(data.get(f.key)??'');}
+        const changedFields=fields.filter(f=>f.type==='multi'?JSON.stringify(data.getAll(f.key))!==JSON.stringify(baseline.getAll(f.key)):data.get(f.key)!==baseline.get(f.key));
+        const patch=staffGuestPatch(changedFields,original,values);
+        if(!Object.keys(patch).length){status.textContent='No changes to save.';return;}
+        button.disabled=true;status.textContent='Saving guest information…';
+        try{
+          if(DataStore.db)await DataStore.staffApiRequest('/api/staff/reservations',{method:'POST',body:{action:'edit-response',nbid,suite:suiteName,patch,version:editor.version}});
+          else{const current=await DataStore.getResponse(nbid,suiteName)||{};if((current.updatedAt??null)!==editor.version)throw Error('Answers changed. Reopen the editor and retry.');const merged={...current,...patch};await DataStore.saveResponse(nbid,suiteName,merged,evaluateSuiteCompletion(booking,suite,merged).status==='Complete');}
+          if(epoch!==staffGuestEditorEpoch)return;closeStaffGuestEditor();await openBookingDetail(nbid,'none');
+        }catch(error){status.textContent=error?.message||'Could not save guest information. Your changes remain here.';button.disabled=false;}
+      };
+      const focused=document.getElementById('staffGuest_'+focusField.replace(/Conflict$/,''));
+      if(focused){focused.closest('details').open=true;focused.scrollIntoView({block:'center'});(focused.matches('input,select,textarea')?focused:focused.querySelector('input'))?.focus();}
+    }catch(error){if(epoch===staffGuestEditorEpoch)body.textContent=error?.message||'Unable to load guest information.';}
+  }
+  function renderEditGuestLinks(booking){
+    const modal=document.getElementById('editBookingModal');if(!modal)return;
+    modal.querySelector('#editBookingGuestLinks')?.remove();
+    if(!isStaffAdmin()||normalizeBookingStage(booking.stage)==='Cancelled')return;
+    const section=document.createElement('section');section.id='editBookingGuestLinks';section.className='outstanding-suite';
+    section.innerHTML='<h3>Guest information</h3><p>Open any allocated suite to add or correct its guest answers. Save guest information separately from reservation changes.</p>';
+    for(const suite of booking.suites||[]){const btn=document.createElement('button');btn.type='button';btn.className='btn btn-outline btn-sm';btn.textContent='Edit '+suite.name+' guest information';btn.onclick=()=>openStaffGuestEditor(suite.name);section.appendChild(btn);}
+    const body=modal.querySelector('.modal-body');body?.prepend(section);
+  }
+
   function renderBookingOutstanding(booking,responses) {
     const panel=document.getElementById('bookingOutstandingPanel');
     if(!panel)return;
@@ -1748,7 +1867,7 @@
       for(const item of completion.outstanding){
         const key=item.guest||0;
         if(!groups.has(key))groups.set(key,[]);
-        groups.get(key).push(item.label.replace(/^Guest \d+:\s*/,''));
+        groups.get(key).push({...item,label:item.label.replace(/^Guest \d+:\s*/,'')});
       }
       const groupsHtml=[...groups.entries()].sort(([a],[b])=>a-b).map(([guest,labels])=>{
         let person=guest?`Guest ${guest}`:'Suite / shared information';
@@ -1756,13 +1875,15 @@
           const savedName=response?.[`Guest${guest}FullName`]||[response?.[`Guest${guest}FirstName`],response?.[`Guest${guest}Surname`]].filter(Boolean).join(' ');
           if(savedName)person+=' — '+savedName;
         }
-        return `<div class="outstanding-group"><h4>${escapeImportHtml(person)} · ${labels.length} outstanding</h4><ul>${labels.map(label=>`<li>${escapeImportHtml(label)}</li>`).join('')}</ul></div>`;
+        return `<div class="outstanding-group"><h4>${escapeImportHtml(person)} · ${labels.length} outstanding</h4><ul>${labels.map(item=>`<li>${isStaffAdmin()&&normalizeBookingStage(booking.stage)!=='Cancelled'?`<button type="button" class="staff-missing-field" data-suite="${name}" data-guest-field="${escapeImportHtml(item.field)}">${escapeImportHtml(item.label)} <span aria-hidden="true">✎</span></button>`:escapeImportHtml(item.label)}</li>`).join('')}</ul></div>`;
       }).join('');
       return `<details class="outstanding-suite" open><summary>${title}</summary><div class="outstanding-groups">${groupsHtml}</div></details>`;
     }).join('');
+    panel.querySelectorAll?.('[data-guest-field]')?.forEach(button=>button.onclick=()=>openStaffGuestEditor(button.dataset.suite,button.dataset.guestField));
   }
 
   async function closeBookingDetail(historyMode='replace') {
+    closeStaffGuestEditor();
     if(!window.KishindoApp.currentStaffRole)return;
     State.staffDetailLoad=(State.staffDetailLoad||0)+1;
     State.selectedBookingNBID=null;
@@ -2430,6 +2551,7 @@ https://kishindowild.com/`;
     for(const id of ['importNightsBridgeBtn','manageTeamBtn','clearAllBookingsBtn']){const el=document.getElementById(id);if(el)el.style.display=role==='admin'?'inline-flex':'none';}
   }
   function clearStaffIdentity() {
+    closeStaffGuestEditor();
     const app=window.KishindoApp;app.currentStaffRole=null;app.currentStaffEmail=null;app.currentStaffName=null;
     State.staffDetailLoad=(State.staffDetailLoad||0)+1;State.staffDashboardLoad=(State.staffDashboardLoad||0)+1;
     State.selectedBookingNBID=null;State.staffBookings=[];State.staffCompletion=new Map();State.staffResponseCache=new Map();
@@ -2711,6 +2833,7 @@ https://kishindowild.com/`;
       cancelBtn.style.color = "var(--error-rust)";
     }
 
+    renderEditGuestLinks(booking);
     document.getElementById("editBookingModal").classList.add("active");
   }
 

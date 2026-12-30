@@ -1,5 +1,5 @@
 import '../../../common/completion.js';
-const {suiteCapacity}=globalThis.KishindoCompletion;
+const {suiteCapacity,evaluateSuiteCompletion}=globalThis.KishindoCompletion;
 import { ApiError, assertSameOrigin, jsonResponse, parseJsonRequest } from '../../_shared/guest.js';
 import { requireStaff, requireAdmin } from '../../_shared/supabase.js';
 
@@ -78,6 +78,34 @@ export async function onRequestPost({request,env}){
         if(!data)throw new ApiError(409,'The reservation changed while editing. Refresh and retry.');
       }
       return jsonResponse({ok:true});
+    }
+    if(action==='edit-response'){
+      if(staffUser.role!=='admin')throw new ApiError(403,'Only Administrators can edit guest information.');
+      const {nbid,suite,patch,version}=input;
+      if(typeof nbid!=='string'||!nbid||typeof suite!=='string'||!suite||!isObject(patch)||!Object.keys(patch).length)throw new ApiError(400,'A valid suite and changed guest fields are required.');
+      if(version!==null)requireVersion(version);
+      const {data:bookingRow,error:bookingError}=await client.from('bookings').select('booking_data').eq('nbid',nbid).maybeSingle();
+      if(bookingError)dbError(bookingError);
+      const booking=bookingRow?.booking_data,suiteRecord=booking?.suites?.find(s=>s.name===suite);
+      if(!suiteRecord||cancelled(booking))throw new ApiError(409,'The suite is no longer active.');
+      const shared=/^(PrimaryEmail|BookingAgency|CheckInDate|CheckOutDate|RoomConfiguration|ReasonsForStay|ReasonsForStayOther|SpecialOccasions|TransportMethod|SelfDriveDeparture|ArrivalDetails|DepartureDetails|(?:Inbound|Outbound)(?:FlightUsed|Airline|FlightNumber|FlightTime)|CheckInTime|GuestContactNumbers|EmergencyContactDetails|InsuranceDetails|AdditionalInformation|HowDidYouHear)$/;
+      for(const [key,value] of Object.entries(patch)){
+        const guest=/^(?:Guest([1-4])(?:FullName|Prefix|FirstName|Surname|Type|VisitedBefore|VisitYear|DOB|Nationality|HasDiet|DietaryRequirements|HasMed|MedicalConditions|BedConfig|ArrivalDetails|DepartureDetails|InsuranceDetails|CustomerNumber)|HasGuest([2-4]))$/.exec(key);
+        if((!shared.test(key)&&!guest)||(guest&&Number(guest[1]||guest[2])>suiteCapacity(suite)))throw new ApiError(400,'Invalid field for the allocated suite.');
+        const multi=['ReasonsForStay','TransportMethod'].includes(key);
+        if(multi?(!Array.isArray(value)||value.length>100||value.some(v=>typeof v!=='string'||v.length>5000)):(typeof value!=='string'||value.length>20000))throw new ApiError(400,'Invalid guest answer.');
+      }
+      const {data:current,error:readError}=await client.from('responses').select('response_data,updated_at').eq('nbid',nbid).eq('suite',suite).maybeSingle();
+      if(readError)dbError(readError);
+      if((current?.updated_at??null)!==version)throw new ApiError(409,'Guest answers changed while editing. Close and reopen the editor, then retry.');
+      const merged={...(current?.response_data||{}),...patch};
+      const completion=evaluateSuiteCompletion(booking,suiteRecord,merged),status=completion.status==='Complete'?'Complete':'Partial',updatedAt=new Date().toISOString();
+      const row={nbid,suite,status,updated_at:updatedAt,response_data:{...merged,nbid,suite,Status:status,updatedAt}};
+      const base=client.from('responses'),query=version===null?base.insert(row):base.update(row).eq('nbid',nbid).eq('suite',suite).eq('updated_at',version);
+      const {data,error}=await query.select('updated_at').maybeSingle();
+      if(error)dbError(error);
+      if(!data)throw new ApiError(409,'Guest answers changed while editing. Close and reopen the editor, then retry.');
+      return jsonResponse({updatedAt:data.updated_at,completion});
     }
     importPermission(staffUser);
     if(action==='import-insert'){
