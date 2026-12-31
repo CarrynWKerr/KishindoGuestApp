@@ -1706,7 +1706,7 @@
 
     // Render Ops Summary
     const summaryText = buildOperationsSummary(booking, responses);
-    document.getElementById('opsSummaryOutput').textContent = summaryText;
+    document.getElementById('opsSummaryOutput').innerHTML = operationsSummaryMarkup(summaryText);
 
     // Select the email template matching the booking stage, without assuming
     // an unknown/provisional payment state has actually been paid.
@@ -1930,7 +1930,14 @@
     });
     const people=suites.flatMap(x=>x.people);
     const lines=[];
-    const section=(label,items)=>{const values=items.filter(Boolean);if(!values.length)return;lines.push('- '+label+':'+(values.length===1&&!values[0].includes('\n')?' '+values[0]:'\n'+values.map(v=>'  '+v).join('\n')));};
+    // Prefix every physical answer line, including embedded CRLF/CR line breaks.
+    // Visible hierarchy survives pasting into a plain-text reservation system.
+    const section=(label,items)=>{
+      const values=items.filter(Boolean).flatMap(value=>String(value).split(/\r\n?|\n|\u2028|\u2029/).map(line=>line.trim()).filter(Boolean));
+      if(!values.length)return;
+      if(values.length===1)lines.push('— '+label+': '+values[0]);
+      else lines.push('— '+label+':',...values.map(value=>'    • '+value));
+    };
     const suiteValues=key=>suites.flatMap(({s,form})=>{const value=captured(form[key]);return value?[suites.length>1?s.name+': '+value:value]:[];});
     const guestValues=(key,format=captured)=>people.flatMap(({prefix,label,form})=>{const value=format(form[prefix+key]);return value?[label+' - '+value]:[];});
     const unique=items=>[...new Set(items.filter(Boolean))];
@@ -2015,6 +2022,12 @@
       section(title,allNo?['None declared']:notes);
     }
     return lines.join('\n');
+  }
+
+  // Keep literal newline separators in the DOM: copyOpsSummary reads textContent.
+  // Individual rows have hanging indents so soft wraps stay under their own text.
+  function operationsSummaryMarkup(text) {
+    return text.split('\n').map(line=>`<span class="ops-summary-line${line.startsWith('    • ')?' is-detail':''}">${escapeImportHtml(line)}</span>`).join('\n');
   }
 
   function kishindoToday(now = new Date()) {

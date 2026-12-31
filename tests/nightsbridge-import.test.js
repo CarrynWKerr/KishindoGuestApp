@@ -9,7 +9,7 @@ function harness(options = {}) {
   const doc = { addEventListener() {}, getElementById: () => null };
   const window = { __keepDashboard:options.keepDashboard, location: { hostname: 'localhost', origin: 'https://test.example', pathname: '/admin' },scrollTo(){} };
   const source = readFileSync(new URL('../common/completion.js', import.meta.url), 'utf8') + "\n" + readFileSync(new URL('../app.js', import.meta.url), 'utf8').replace(/\}\)\(\);\s*$/, `
-    window.__test = { restoreStaffSession, closeBookingDetail, loadStaffDashboard, detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview, paymentDates, provisionalPaymentSchedule, kishindoToday, buildOperationsSummary, renderRoomingDetailCards, renderBookingOutstanding, syncStaffOccupancy, scheduleGuestAutosave, runGuestAutosave, buildImportRoster, resetGuestFormFields, syncInterestChoices, syncSelfDriveField, fillImportField, fillMissingStay, generatePin, suitePinInventory, allocateSuitePins, duplicateSuitePinGroups, buildFullExport, createFullExportWorkbook, downloadJSON };
+    window.__test = { restoreStaffSession, closeBookingDetail, loadStaffDashboard, detectNightsBridgeColumns, detectGuestSheetColumns, resolveImportStay, extractImportNameParts, applyLinkedGuestSheet, renderNightsBridgeMappingPreview, renderGuestSheetMappingPreview, processNightsBridgeImport, State, DataStore, namePartsForResponse, splitImportFullName, downloadCSV, downloadMultiSheetExcel, travelInformation, sortBookingsForDashboard, normalizeBookingStage, bookingStageBadge, updateEmailPreview, paymentDates, provisionalPaymentSchedule, kishindoToday, buildOperationsSummary, operationsSummaryMarkup, renderRoomingDetailCards, renderBookingOutstanding, syncStaffOccupancy, scheduleGuestAutosave, runGuestAutosave, buildImportRoster, resetGuestFormFields, syncInterestChoices, syncSelfDriveField, fillImportField, fillMissingStay, generatePin, suitePinInventory, allocateSuitePins, duplicateSuitePinGroups, buildFullExport, createFullExportWorkbook, downloadJSON };
     if (!window.__keepDashboard) loadStaffDashboard = async () => { State.staffBookings = await DataStore.getBookings(); };
     closeNightsBridgeModal = () => {};
   })();`);
@@ -336,7 +336,9 @@ test('imported instructions preserve existing interests and celebrations', async
   await h.processNightsBridgeImport();
   response=h.responses.get('87654321_Tibo');
   assert.equal(response.ReasonsForStayOther,'Landscape photography');
-  assert.match(h.buildOperationsSummary(h.bookings[0],[response]),/Special instructions: Landscape photography; Anniversary/);
+  const ops=h.buildOperationsSummary(h.bookings[0],[response]);
+  assert.match(ops,/Other specific interests: Landscape photography/);
+  assert.match(ops,/Special instructions: Anniversary/);
   const el={innerHTML:''}; h.doc.getElementById=()=>el;
   h.renderRoomingDetailCards(h.bookings[0],[response]);
   assert.match(el.innerHTML,/Other specific interests:<\/strong> Landscape photography/);
@@ -1180,18 +1182,17 @@ test('single-suite import preserves explicit adult and child totals and day-bed 
 });
 
 
-test('copyable lodge handover has TBC rather than outstanding lists or an unverified no-needs declaration',()=>{
+test('copyable lodge handover omits unknown details and includes explicit negative declarations',()=>{
  const h=harness(), b={nbid:'87654321',contactName:'Example Guest',guestCount:4,suites:[{name:'Ussuri',guestCount:4,adultCount:2,childCount:2,bedConfig:'King Bed'}]};
  const r={suite:'Ussuri',Guest1FullName:'Example Guest',Guest1DietaryRequirements:'TBC',Guest1MedicalConditions:'Pending'};
  let report=h.buildOperationsSummary(b,[r]);
  assert.match(report,/Ussuri - King Bed \+ 2 day beds/);
- assert.match(report,/Dietary Notes:\n  TBC/);
- assert.match(report,/Allergies or Medical Notes:\n  TBC/);
+ assert.doesNotMatch(report,/Dietary Notes:|Allergies or Medical Notes:|TBC|Pending/);
  assert.doesNotMatch(report,/outstanding|Guest [234] -/i);
  for(let i=1;i<=4;i++){r[`Guest${i}HasDiet`]='No';r[`Guest${i}HasMed`]='No';}
  report=h.buildOperationsSummary(b,[r]);
- assert.match(report,/Dietary Notes:\n  None declared/);
- assert.match(report,/Allergies or Medical Notes:\n  None declared/);
+ assert.match(report,/Dietary Notes: None declared/);
+ assert.match(report,/Allergies or Medical Notes: None declared/);
  r.Guest3HasDiet='Yes';r.Guest3DietaryRequirements='Gluten free';r.Guest4HasMed='Yes';r.Guest4MedicalConditions='Example allergy';
  report=h.buildOperationsSummary(b,[r]);
  assert.match(report,/Ussuri Guest 3 - Gluten free/);
@@ -1298,4 +1299,18 @@ test('missing-field links are admin-only; anchor sees exact read-only labels',()
  const booking={nbid:'1234',stage:'Confirmed',suites:[{name:'Tibo',guestCount:1}]};
  h.renderBookingOutstanding(booking,[]);assert.match(panel.innerHTML,/data-guest-field="Guest1DOB"/);
  h.app.currentStaffRole='anchor';h.renderBookingOutstanding(booking,[]);assert.doesNotMatch(panel.innerHTML,/data-guest-field=/);assert.match(panel.innerHTML,/<li>date of birth<\/li>/);
+});
+
+
+test('operations copy gives every embedded line a visible nested bullet and escapes the preview',()=>{
+ const h=harness(),b={nbid:'12345678',checkIn:'2027-02-01',checkOut:'2027-02-03',guestCount:2,suites:[{name:'Tibo',guestCount:2}]};
+ const r={suite:'Tibo',Guest1FullName:'Synthetic One',Guest2FullName:'Synthetic Two',GuestContactNumbers:'Person One 000 000 0000\r\nPerson Two 000 000 0001',ArrivalDetails:'Vehicle <example> & trailer\nDriving from town',DepartureDetails:'Vehicle\rDriving to town',Guest1HasDiet:'Yes',Guest1DietaryRequirements:'No peanuts\nNo shellfish',AdditionalInformation:'Note one\n\nNote two'};
+ const before=JSON.stringify(r),summary=h.buildOperationsSummary(b,[r]);
+ for(const expected of ['— Guest mobile / WhatsApp numbers:\n    • Person One 000 000 0000\n    • Person Two 000 000 0001','— Arrival details:\n    • Vehicle <example> & trailer\n    • Driving from town','— Departure details:\n    • Vehicle\n    • Driving to town','— Dietary Notes:\n    • Synthetic One - No peanuts\n    • No shellfish','— Special instructions:\n    • Note one\n    • Note two'])assert.ok(summary.includes(expected),expected);
+ assert.ok(summary.split('\n').every(line=>line.startsWith('— ')||line.startsWith('    • ')));
+ const preview=h.operationsSummaryMarkup(summary);
+ assert.match(preview,/class="ops-summary-line is-detail">    • Vehicle &lt;example&gt; &amp; trailer<\/span>/);
+ assert.equal(preview.split('\n').length,summary.split('\n').length);
+ assert.equal(preview.replace(/<\/?span[^>]*>/g,'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&'),summary);
+ assert.equal(JSON.stringify(r),before);
 });

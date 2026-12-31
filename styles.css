@@ -1051,3 +1051,8 @@ textarea {
 #editBookingGuestLinks{margin-bottom:18px;padding:16px}
 #editBookingGuestLinks .btn{margin:4px}
 #staffGuestEditorModal .modal-window{max-width:850px}
+
+/* Operations handover: visually align wrapped lines without changing copied text. */
+#opsSummaryOutput { white-space: normal; overflow-wrap: anywhere; }
+#opsSummaryOutput .ops-summary-line { display: block; white-space: pre-wrap; padding-inline-start: 2ch; text-indent: -2ch; }
+#opsSummaryOutput .ops-summary-line.is-detail { padding-inline-start: 6ch; text-indent: -6ch; }
