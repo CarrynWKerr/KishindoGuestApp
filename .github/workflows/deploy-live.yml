@@ -6,6 +6,10 @@ on:
       - main
   workflow_dispatch:
 
+concurrency:
+  group: kishindo-production-pages
+  cancel-in-progress: false
+
 permissions:
   contents: read
   deployments: write
@@ -81,4 +85,32 @@ jobs:
             sleep 6
           done
           echo '::error::The deployed guest PIN service could not be verified.'
+          exit 1
+
+
+      - name: Verify the live HTML and JavaScript match this release
+        run: |
+          set -euo pipefail
+          base='https://kishindo-guests-1kc.pages.dev'
+          verify_dir="$(mktemp -d)"
+          trap 'rm -rf "$verify_dir"' EXIT
+          expected_asset="$(sed -n 's/.*src="\([^"]*app\.js?v=[^"]*\)".*/\1/p' admin.html | head -1)"
+          test -n "$expected_asset"
+          for attempt in 1 2 3 4 5; do
+            verified=true
+            for route in admin administrator ''; do
+              if ! curl -fsSL --max-time 20 "$base/$route?release=$GITHUB_SHA" -o "$verify_dir/page.html" ||
+                 ! grep -Fq "src=\"$expected_asset\"" "$verify_dir/page.html"; then
+                verified=false
+                break
+              fi
+            done
+            if "$verified" && curl -fsSL --max-time 20 "$base/$expected_asset" -o "$verify_dir/app.js" && cmp -s app.js "$verify_dir/app.js"; then
+              echo "LIVE VERIFIED: all entry pages reference the current asset, and the served JavaScript matches the committed file."
+              exit 0
+            fi
+            echo "Waiting for the new release on all live routes (attempt $attempt)."
+            sleep 8
+          done
+          echo "::error::Live HTML or JavaScript has not updated to the committed release."
           exit 1
