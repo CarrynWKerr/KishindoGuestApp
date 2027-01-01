@@ -4589,9 +4589,14 @@ Some earlier records may already have been saved. Correct the issue, then retry 
       const txt = document.getElementById('opsSummaryOutput').textContent;
       copyTextToClipboard(txt, 'Operations Summary copied to clipboard!');
     },
-    copyEmailPreview() {
+    async copyEmailPreview() {
       const txt = document.getElementById('emailPreviewOutput').textContent;
-      copyTextToClipboard(txt, 'Outlook Email template copied to clipboard!');
+      try {
+        await window.ReservationEmailClipboard.copy(txt);
+        alert('Formatted email copied to clipboard! Paste into Outlook using Keep Source Formatting.');
+      } catch (error) {
+        alert(error?.message || 'Could not copy formatted email. Please highlight and copy the email preview.');
+      }
     },
     switchEmailTab(type) {
       document.querySelectorAll('.email-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.type === type));
