@@ -1191,7 +1191,7 @@ test('copyable lodge handover omits unknown details and includes explicit negati
  assert.doesNotMatch(report,/outstanding|Guest [234] -/i);
  for(let i=1;i<=4;i++){r[`Guest${i}HasDiet`]='No';r[`Guest${i}HasMed`]='No';}
  report=h.buildOperationsSummary(b,[r]);
- assert.match(report,/Dietary Notes: None declared/);
+ assert.match(report,/Dietary Notes:\n    • None declared/);
  assert.doesNotMatch(report,/Allergies or Medical Notes:/);
  r.Guest3HasDiet='Yes';r.Guest3DietaryRequirements='Gluten free';r.Guest4HasMed='Yes';r.Guest4MedicalConditions='Example allergy';
  report=h.buildOperationsSummary(b,[r]);
@@ -1307,7 +1307,7 @@ test('operations copy gives every embedded line a visible nested bullet and esca
  const r={suite:'Tibo',Guest1FullName:'Synthetic One',Guest2FullName:'Synthetic Two',GuestContactNumbers:'Person One 000 000 0000\r\nPerson Two 000 000 0001',ArrivalDetails:'Vehicle <example> & trailer\nDriving from town',DepartureDetails:'Vehicle\rDriving to town',Guest1HasDiet:'Yes',Guest1DietaryRequirements:'No peanuts\nNo shellfish',AdditionalInformation:'Note one\n\nNote two'};
  const before=JSON.stringify(r),summary=h.buildOperationsSummary(b,[r]);
  for(const expected of ['— Arrival details:\n    • Vehicle <example> & trailer\n    • Driving from town','— Departure details:\n    • Vehicle\n    • Driving to town','— Dietary Notes:\n    • Synthetic One - No peanuts\n    • No shellfish','— Special Requests:\n    • Note one\n    • Note two'])assert.ok(summary.includes(expected),expected);
- assert.ok(summary.split('\n').every(line=>line.startsWith('— ')||line.startsWith('    • ')));
+ assert.ok(summary.split('\n').every(line=>!line||line.startsWith('— ')||line.startsWith('    • ')||line.startsWith('        – ')));
  assert.doesNotMatch(summary,/000 000 000[01]|Guest mobile|Booking reference|Birth dates/);
  const preview=h.operationsSummaryMarkup(summary);
  assert.match(preview,/class="ops-summary-line is-detail">    • Vehicle &lt;example&gt; &amp; trailer<\/span>/);
@@ -1323,7 +1323,7 @@ test('NightsBridge operational notes contain exactly Sharon-approved categories 
  const r={suite:'Tibo',Guest1FullName:'Example One',Guest2FullName:'Example Two',Guest1DOB:'1980-02-03',Guest1Nationality:'Example country',Guest1Type:'Adult',Guest1HasMed:'Yes',Guest1MedicalConditions:'Private medical note',Guest1HasDiet:'Yes',Guest1DietaryRequirements:'Peanut allergy',Guest2HasDiet:'No',GuestContactNumbers:'Private phone',Guest1InsuranceDetails:'Private personal insurance',InsuranceDetails:'Private insurance',EmergencyContactDetails:'Private emergency contact',PrimaryEmail:'Private contact email',HowDidYouHear:'Private marketing answer',Guest1VisitedBefore:'Yes',Guest1VisitYear:'1994',ReasonsForStay:'Photography',ReasonsForStayOther:'Imported special instruction',SpecialOccasions:'Anniversary',AdditionalInformation:'Extra pillows',ArrivalDetails:'Meet at airport',DepartureDetails:'Transfer at 09:00',InboundFlightUsed:'Yes',InboundAirline:'Example Airways',InboundFlightNumber:'EX123',InboundFlightTime:'10:30',OutboundFlightUsed:'Yes',OutboundAirline:'Example Airways',OutboundFlightNumber:'EX456',OutboundFlightTime:'12:30',TransportMethod:'Road shuttle',CheckInTime:'14h00',RoomConfiguration:'Twin Beds'};
  const before=JSON.stringify([b,r]), summary=h.buildOperationsSummary(b,[r]);
  assert.deepEqual(summary.split('\n').filter(line=>line.startsWith('— ')).map(line=>line.slice(2,line.indexOf(':'))),['Guest Names','Arrival details','Departure details','Dietary Notes','Bed Configuration','Room list','Special Requests']);
- for(const value of ['Example One','Example Two','Meet at airport','EX123','10:30','Transfer at 09:00','EX456','12:30','Peanut allergy','Twin Beds','Tibo: Example One & Example Two','Imported special instruction','Anniversary','Extra pillows'])assert.ok(summary.includes(value),value);
+ for(const value of ['Example One','Example Two','Meet at airport','EX123','10:30','Transfer at 09:00','EX456','12:30','Peanut allergy','Twin Beds','Tibo:\n        – Example One\n        – Example Two','Imported special instruction','Anniversary','Extra pillows'])assert.ok(summary.includes(value),value);
  assert.doesNotMatch(summary,/Private|1980|1994|Example country|12345678|synthetic@example|outstanding|Adult \/ child|Photography/);
  assert.equal(JSON.stringify([b,r]),before);
 });
@@ -1335,7 +1335,7 @@ test('one shared arrival and departure are shown once per booking, regardless of
  // Normalise harmless whitespace and letter-case differences for deduplication.
  responses[1].ArrivalDetails=' road transfer  at 14:00 ';
  const report=h.buildOperationsSummary(b,responses);
- assert.match(report,/— Arrival details: Road transfer at 14:00\n— Departure details: Pickup at 09:30/);
+ assert.match(report,/— Arrival details:\n    • Road transfer at 14:00\n\n— Departure details:\n    • Pickup at 09:30/);
  assert.equal((report.match(/road transfer/gi)||[]).length,1);
  assert.equal((report.match(/Pickup at 09:30/g)||[]).length,1);
  assert.doesNotMatch(report,/Tibo: Road transfer|Ussuri: Pickup/);
@@ -1345,14 +1345,24 @@ test('different travel arrangements are labelled only in the direction that diff
  const h=harness(),b={nbid:'12345',guestCount:3,suites:['Tibo','Ussuri','Zaria'].map(name=>({name,guestCount:1}))};
  const responses=b.suites.map((s,i)=>({suite:s.name,Guest1FullName:'Synthetic Guest '+i,ArrivalDetails:'Shared arrival',DepartureDetails:i===2?'Separate pickup':'Shared pickup'}));
  let report=h.buildOperationsSummary(b,responses);
- assert.match(report,/— Arrival details: Shared arrival\n— Departure details:\n    • Tibo & Ussuri: Shared pickup\n    • Zaria: Separate pickup/);
+ assert.match(report,/— Arrival details:\n    • Shared arrival\n\n— Departure details:\n    • Tibo & Ussuri:\n        – Shared pickup\n    • Zaria:\n        – Separate pickup/);
  responses[2].Guest1ArrivalDetails='Separate guest transfer';
  report=h.buildOperationsSummary(b,responses);
- assert.match(report,/— Arrival details:\n    • Tibo & Ussuri & Zaria: Shared arrival\n    • Synthetic Guest 2: Separate guest transfer/);
+ assert.match(report,/— Arrival details:\n    • Tibo & Ussuri & Zaria:\n        – Shared arrival\n    • Synthetic Guest 2:\n        – Separate guest transfer/);
  // If one arrangement is known and other suites are unfilled, no missing data
  // or exception label is manufactured.
  responses[0].DepartureDetails='';responses[1].DepartureDetails='TBC';
  report=h.buildOperationsSummary(b,responses);
- assert.match(report,/— Departure details: Separate pickup\n/);
+ assert.match(report,/— Departure details:\n    • Separate pickup\n/);
  assert.doesNotMatch(report,/TBC|outstanding/);
+});
+
+
+test('narrow NightsBridge note box receives short, separated lines rather than concatenated transport details',()=>{
+ const h=harness(),b={nbid:'12345',guestCount:2,suites:[{name:'Tibo',guestCount:2,bedConfig:'King Bed'}]};
+ const r={suite:'Tibo',Guest1FullName:'Example One',Guest2FullName:'Example Two',ArrivalDetails:'Example vehicle\nDriving from Eastern Cape',TransportMethod:'Self-driving',SelfDriveDeparture:'Example town',CheckInTime:'14h00',DepartureDetails:'Example vehicle\nDriving to Gauteng'};
+ const note=h.buildOperationsSummary(b,[r]);
+ assert.match(note,/— Guest Names:\n    • Example One\n    • Example Two\n\n— Arrival details:\n    • Example vehicle\n    • Driving from Eastern Cape\n    • Departure town: Example town\n    • Check-in: 14h00\n\n— Departure details:\n    • Example vehicle\n    • Driving to Gauteng/);
+ assert.doesNotMatch(note,/;|Transport: Self-driving/);
+ assert.match(note,/— Room list:\n    • Tibo:\n        – Example One\n        – Example Two/);
 });

@@ -1923,19 +1923,32 @@
     });
     const people=suites.flatMap(x=>x.people);
     const lines=[];
-    // Prefix every physical answer line, including embedded CRLF/CR line breaks.
-    // Visible hierarchy survives pasting into a plain-text reservation system.
+    // NightsBridge is a narrow plain-text editor. Put headings on their own
+    // lines, separate sections and avoid joining distinct answers with semicolons.
+    const physicalLines=value=>String(value).split(/\r\n?|\n|\u2028|\u2029/).map(line=>line.trim()).filter(Boolean);
+    const beginSection=label=>{
+      if(lines.length)lines.push('');
+      lines.push('— '+label+':');
+    };
     const section=(label,items)=>{
-      const values=items.filter(Boolean).flatMap(value=>String(value).split(/\r\n?|\n|\u2028|\u2029/).map(line=>line.trim()).filter(Boolean));
+      const values=items.filter(Boolean).flatMap(physicalLines);
       if(!values.length)return;
-      if(values.length===1)lines.push('— '+label+': '+values[0]);
-      else lines.push('— '+label+':',...values.map(value=>'    • '+value));
+      beginSection(label);
+      lines.push(...values.map(value=>'    • '+value));
+    };
+    const groupedSection=(label,groups)=>{
+      if(!groups.length)return;
+      beginSection(label);
+      for(const group of groups){
+        lines.push('    • '+group.label+':');
+        lines.push(...group.values.filter(Boolean).flatMap(physicalLines).map(value=>'        – '+value));
+      }
     };
     const suiteValues=key=>suites.flatMap(({s,form})=>{const value=captured(form[key]);return value?[suites.length>1?s.name+': '+value:value]:[];});
     const unique=items=>[...new Set(items.filter(Boolean))];
 
     const names=people.map(p=>p.name).filter(Boolean);
-    section('Guest Names',names.length?[names.join(', ')]:[]);
+    section('Guest Names',names);
 
     // Put transport and actual structured flights inside the corresponding travel
     // notes, not in separate headings. Never add an unconfirmed-flight placeholder.
@@ -1945,10 +1958,15 @@
     for(const [direction,field,flightDirection] of [['arrival','ArrivalDetails','Inbound'],['departure','DepartureDetails','Outbound']]){
       const groups=new Map();
       const addArrangement=(label,entries)=>{
-        const value=unique(entries).join('; ');
-        if(!value)return;
-        const key=travelKey(value);
-        if(!groups.has(key))groups.set(key,{value,labels:[]});
+        const seen=new Set();
+        const values=entries.filter(Boolean).flatMap(physicalLines).filter(value=>{
+          const key=travelKey(value);
+          if(seen.has(key))return false;
+          seen.add(key);return true;
+        });
+        if(!values.length)return;
+        const key=travelKey(values.join(' '));
+        if(!groups.has(key))groups.set(key,{values,labels:[]});
         const group=groups.get(key);
         if(!group.labels.includes(label))group.labels.push(label);
       };
@@ -1961,9 +1979,13 @@
         const main=renderFlight('');
         const entries=unique([captured(form[field]),captured(form[direction==='arrival'?'FlightInDetails':'FlightOutDetails']),main]);
         if(direction==='arrival'){
-          if(captured(form.TransportMethod))entries.push('Transport: '+captured(form.TransportMethod));
-          if(captured(form.SelfDriveDeparture))entries.push('Departure town: '+captured(form.SelfDriveDeparture));
-          if(captured(form.CheckInTime))entries.push('Approximate check-in: '+captured(form.CheckInTime));
+          const transport=captured(form.TransportMethod), town=captured(form.SelfDriveDeparture), checkIn=captured(form.CheckInTime);
+          const arrivalText=travelKey(entries.join(' '));
+          const selfDrive=/^self[- ]?driv(?:e|ing)$/i.test(transport);
+          const redundant=transport&&(arrivalText.includes(travelKey(transport))||(selfDrive&&/\b(?:self[- ]?driv(?:e|ing)|driving from|driving to)\b/i.test(arrivalText)));
+          if(transport&&!redundant)entries.push('Transport: '+transport);
+          if(town&&!arrivalText.includes(travelKey(town)))entries.push('Departure town: '+town);
+          if(checkIn)entries.push('Check-in: '+checkIn);
         }
         addArrangement(s.name,entries);
         for(const p of people){
@@ -1976,8 +1998,9 @@
         }
       }
       const distinct=[...groups.values()];
-      section(direction==='arrival'?'Arrival details':'Departure details',
-        distinct.map(group=>distinct.length>1?group.labels.join(' & ')+': '+group.value:group.value));
+      const heading=direction==='arrival'?'Arrival details':'Departure details';
+      if(distinct.length===1)section(heading,distinct[0].values);
+      else groupedSection(heading,distinct.map(group=>({label:group.labels.join(' & '),values:group.values})));
     }
 
     // Food allergies belong with diet; the separate medical declaration remains
@@ -2002,10 +2025,9 @@
       if(notes&&notes!==primary)result.push(s.name+' - '+notes);
       return result;
     }));
-    section('Room list',suites.map(({s,people})=>{
-      const names=people.map(p=>p.name).filter(Boolean).join(' & ');
-      return s.name+(names?': '+names:'');
-    }));
+    groupedSection('Room list',suites.map(({s,people})=>({
+      label:s.name,values:people.map(p=>p.name).filter(Boolean)
+    })));
     // The NightsBridge Special Instructions column maps to ReasonsForStayOther.
     // Keep those instructions and actual requests together under the approved heading.
     section('Special Requests',unique([...suiteValues('SpecialOccasions'),...suiteValues('AdditionalInformation'),...suiteValues('ReasonsForStayOther')]));
@@ -2015,7 +2037,11 @@
   // Keep literal newline separators in the DOM: copyOpsSummary reads textContent.
   // Individual rows have hanging indents so soft wraps stay under their own text.
   function operationsSummaryMarkup(text) {
-    return text.split('\n').map(line=>`<span class="ops-summary-line${line.startsWith('    • ')?' is-detail':''}">${escapeImportHtml(line)}</span>`).join('\n');
+    return text.split('\n').map(line=>{
+      if(!line)return '<span class="ops-summary-line" style="min-height:0.75em"></span>';
+      if(line.startsWith('        – '))return `<span class="ops-summary-line is-detail" style="padding-inline-start:10ch;text-indent:-10ch">${escapeImportHtml(line)}</span>`;
+      return `<span class="ops-summary-line${line.startsWith('    • ')?' is-detail':''}">${escapeImportHtml(line)}</span>`;
+    }).join('\n');
   }
 
   function kishindoToday(now = new Date()) {
