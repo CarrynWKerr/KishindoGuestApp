@@ -1944,7 +1944,6 @@
         lines.push(...group.values.filter(Boolean).flatMap(physicalLines).map(value=>'        – '+value));
       }
     };
-    const suiteValues=key=>suites.flatMap(({s,form})=>{const value=captured(form[key]);return value?[suites.length>1?s.name+': '+value:value]:[];});
     const unique=items=>[...new Set(items.filter(Boolean))];
 
     const names=people.map(p=>p.name).filter(Boolean);
@@ -2030,7 +2029,48 @@
     })));
     // The NightsBridge Special Instructions column maps to ReasonsForStayOther.
     // Keep those instructions and actual requests together under the approved heading.
-    section('Special Requests',unique([...suiteValues('SpecialOccasions'),...suiteValues('AdditionalInformation'),...suiteValues('ReasonsForStayOther')]));
+    // Group each real request across all suites and form fields. Keep the
+    // original wording, suppress empty/N/A declarations whenever a real request
+    // exists, and label only requests belonging to a particular subset of suites.
+    const requests=new Map(),noRequests=new Set();
+    const noRequest=value=>/^(?:n\s*\/?\s*a|not applicable|none(?: declared)?|nil|no|no (?:special )?requests?(?: or notes)?|nothing(?: else)?)\.?$/i.test(value);
+    const requestKey=value=>travelKey(value).replace(/[’‘]/g,"'").replace(/[“”]/g,'"');
+    for(const {s,form} of suites){
+      for(const field of ['SpecialOccasions','AdditionalInformation','ReasonsForStayOther']){
+        const value=captured(form[field]);
+        if(!value)continue;
+        for(const line of physicalLines(value)){
+          const note=captured(line);
+          if(!note)continue;
+          if(noRequest(note)){noRequests.add(s.name);continue;}
+          const key=requestKey(note);
+          if(!requests.has(key))requests.set(key,{value:note,suites:new Set()});
+          requests.get(key).suites.add(s.name);
+        }
+      }
+    }
+    if(requests.size){
+      beginSection('Special Requests');
+      const scoped=new Map();
+      for(const request of requests.values()){
+        const labels=suites.map(({s})=>s.name).filter(name=>request.suites.has(name));
+        if(labels.length===suites.length){
+          lines.push('    • '+request.value);
+        }else{
+          const key=JSON.stringify(labels);
+          if(!scoped.has(key))scoped.set(key,{labels,values:[]});
+          scoped.get(key).values.push(request.value);
+        }
+      }
+      for(const group of scoped.values()){
+        lines.push('    • '+group.labels.join(' & ')+':');
+        lines.push(...group.values.map(value=>'        – '+value));
+      }
+    }else if(noRequests.size){
+      const labels=suites.map(({s})=>s.name).filter(name=>noRequests.has(name));
+      if(labels.length===suites.length)section('Special Requests',['N/A']);
+      else groupedSection('Special Requests',[{label:labels.join(' & '),values:['N/A']}]);
+    }
     return lines.join('\n');
   }
 

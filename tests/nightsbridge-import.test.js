@@ -1366,3 +1366,29 @@ test('narrow NightsBridge note box receives short, separated lines rather than c
  assert.doesNotMatch(note,/;|Transport: Self-driving/);
  assert.match(note,/— Room list:\n    • Tibo:\n        – Example One\n        – Example Two/);
 });
+
+
+test('shared special requests appear once across suites and fields, with redundant N/A removed',()=>{
+ const h=harness(),b={nbid:'12345',guestCount:3,suites:['Tibo','Ussuri','Zaria'].map(name=>({name,guestCount:1}))};
+ const responses=b.suites.map(({name})=>({suite:name,SpecialOccasions:'N/A',AdditionalInformation:'N/A',ReasonsForStayOther:'Prioritise bird photography'}));
+ responses[1].AdditionalInformation=' prioritise   bird photography ';
+ const before=JSON.stringify(responses),summary=h.buildOperationsSummary(b,responses);
+ const special=summary.split('— Special Requests:')[1];
+ assert.equal(special,'\n    • Prioritise bird photography');
+ assert.equal(JSON.stringify(responses),before);
+});
+
+test('distinct special requests are attributed to the correct suites without repeating a shared request',()=>{
+ const h=harness(),b={nbid:'12345',guestCount:3,suites:['Tibo','Ussuri','Zaria'].map(name=>({name,guestCount:1}))};
+ const responses=b.suites.map(({name})=>({suite:name,SpecialOccasions:'N/A',ReasonsForStayOther:'Private bird photography'}));
+ responses[0].AdditionalInformation='Extra pillows';
+ responses[1].AdditionalInformation='Extra pillows';
+ responses[2].AdditionalInformation='Anniversary dinner';
+ let special=h.buildOperationsSummary(b,responses).split('— Special Requests:')[1];
+ assert.equal(special,'\n    • Private bird photography\n    • Tibo & Ussuri:\n        – Extra pillows\n    • Zaria:\n        – Anniversary dinner');
+ for(const response of responses){response.ReasonsForStayOther='N/A';response.AdditionalInformation='None';}
+ special=h.buildOperationsSummary(b,responses).split('— Special Requests:')[1];
+ assert.equal(special,'\n    • N/A');
+ for(const response of responses){response.SpecialOccasions='';response.ReasonsForStayOther='TBC';response.AdditionalInformation='';}
+ assert.doesNotMatch(h.buildOperationsSummary(b,responses),/Special Requests:|TBC/);
+});
