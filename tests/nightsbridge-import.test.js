@@ -1327,3 +1327,32 @@ test('NightsBridge operational notes contain exactly Sharon-approved categories 
  assert.doesNotMatch(summary,/Private|1980|1994|Example country|12345678|synthetic@example|outstanding|Adult \/ child|Photography/);
  assert.equal(JSON.stringify([b,r]),before);
 });
+
+
+test('one shared arrival and departure are shown once per booking, regardless of number of suites or repeated guest fields',()=>{
+ const h=harness(),b={nbid:'12345',guestCount:3,suites:['Tibo','Ussuri','Zaria'].map(name=>({name,guestCount:1}))};
+ const responses=b.suites.map((s,i)=>({suite:s.name,Guest1FullName:'Synthetic Guest '+i,ArrivalDetails:'Road transfer at 14:00',DepartureDetails:'Pickup at 09:30',Guest1ArrivalDetails:'Road transfer at 14:00',Guest1DepartureDetails:'Pickup at 09:30'}));
+ // Normalise harmless whitespace and letter-case differences for deduplication.
+ responses[1].ArrivalDetails=' road transfer  at 14:00 ';
+ const report=h.buildOperationsSummary(b,responses);
+ assert.match(report,/— Arrival details: Road transfer at 14:00\n— Departure details: Pickup at 09:30/);
+ assert.equal((report.match(/road transfer/gi)||[]).length,1);
+ assert.equal((report.match(/Pickup at 09:30/g)||[]).length,1);
+ assert.doesNotMatch(report,/Tibo: Road transfer|Ussuri: Pickup/);
+});
+
+test('different travel arrangements are labelled only in the direction that differs, grouping suites with an identical plan',()=>{
+ const h=harness(),b={nbid:'12345',guestCount:3,suites:['Tibo','Ussuri','Zaria'].map(name=>({name,guestCount:1}))};
+ const responses=b.suites.map((s,i)=>({suite:s.name,Guest1FullName:'Synthetic Guest '+i,ArrivalDetails:'Shared arrival',DepartureDetails:i===2?'Separate pickup':'Shared pickup'}));
+ let report=h.buildOperationsSummary(b,responses);
+ assert.match(report,/— Arrival details: Shared arrival\n— Departure details:\n    • Tibo & Ussuri: Shared pickup\n    • Zaria: Separate pickup/);
+ responses[2].Guest1ArrivalDetails='Separate guest transfer';
+ report=h.buildOperationsSummary(b,responses);
+ assert.match(report,/— Arrival details:\n    • Tibo & Ussuri & Zaria: Shared arrival\n    • Synthetic Guest 2: Separate guest transfer/);
+ // If one arrangement is known and other suites are unfilled, no missing data
+ // or exception label is manufactured.
+ responses[0].DepartureDetails='';responses[1].DepartureDetails='TBC';
+ report=h.buildOperationsSummary(b,responses);
+ assert.match(report,/— Departure details: Separate pickup\n/);
+ assert.doesNotMatch(report,/TBC|outstanding/);
+});

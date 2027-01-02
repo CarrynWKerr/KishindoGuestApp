@@ -1939,9 +1939,19 @@
 
     // Put transport and actual structured flights inside the corresponding travel
     // notes, not in separate headings. Never add an unconfirmed-flight placeholder.
+    // Combine identical arrangements across suites and guests, independently in
+    // each direction. Identify the room or traveller only when plans differ.
+    const travelKey=value=>String(value).replace(/\s+/g,' ').trim().toLowerCase();
     for(const [direction,field,flightDirection] of [['arrival','ArrivalDetails','Inbound'],['departure','DepartureDetails','Outbound']]){
-      const shared=[];
-      const separate=[];
+      const groups=new Map();
+      const addArrangement=(label,entries)=>{
+        const value=unique(entries).join('; ');
+        if(!value)return;
+        const key=travelKey(value);
+        if(!groups.has(key))groups.set(key,{value,labels:[]});
+        const group=groups.get(key);
+        if(!group.labels.includes(label))group.labels.push(label);
+      };
       for(const {s,form,people} of suites){
         const renderFlight=prefix=>{
           const val=key=>captured(form[prefix+flightDirection+key]);
@@ -1955,14 +1965,19 @@
           if(captured(form.SelfDriveDeparture))entries.push('Departure town: '+captured(form.SelfDriveDeparture));
           if(captured(form.CheckInTime))entries.push('Approximate check-in: '+captured(form.CheckInTime));
         }
-        if(entries.length)shared.push((suites.length>1?s.name+': ':'')+entries.join('; '));
+        addArrangement(s.name,entries);
         for(const p of people){
           const text=captured(form[p.prefix+field]),flight=renderFlight(p.prefix);
-          const details=unique([text,flight&&flight!==main?flight:'']);
-          if(details.length)separate.push(p.label+' - '+details.join('; '));
+          // Imported guest-level details are often duplicates of the suite.
+          // Keep only real additional/different guest-specific arrangements.
+          const known=new Set(entries.map(travelKey));
+          const details=unique([text,flight]).filter(value=>!known.has(travelKey(value)));
+          addArrangement(p.label,details);
         }
       }
-      section(direction==='arrival'?'Arrival details':'Departure details',unique([...shared,...separate]));
+      const distinct=[...groups.values()];
+      section(direction==='arrival'?'Arrival details':'Departure details',
+        distinct.map(group=>distinct.length>1?group.labels.join(' & ')+': '+group.value:group.value));
     }
 
     // Food allergies belong with diet; the separate medical declaration remains
