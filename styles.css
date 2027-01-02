@@ -1056,3 +1056,16 @@ textarea {
 #opsSummaryOutput { white-space: normal; overflow-wrap: anywhere; }
 #opsSummaryOutput .ops-summary-line { display: block; white-space: pre-wrap; padding-inline-start: 2ch; text-indent: -2ch; }
 #opsSummaryOutput .ops-summary-line.is-detail { padding-inline-start: 6ch; text-indent: -6ch; }
+/* Staff copy template controls */
+.ct-controls {display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:12px 0}
+.ct-controls label,.ct-editor label {display:flex;flex-direction:column;gap:5px;font-size:.86rem;font-weight:600;letter-spacing:0;text-transform:none}
+.ct-controls select,.ct-editor select,.ct-editor input:not([type=checkbox]) {font:inherit;color:inherit;min-height:38px;padding:8px;border:1px solid #d8d5ce;border-radius:4px;background:#fff;width:100%;box-sizing:border-box}
+.ct-editor {font:inherit;text-align:left;padding:24px;background:#fff;color:#484641;border-radius:8px;max-width:850px;margin:auto}
+.ct-editor h2 {margin:0 0 8px}.ct-editor p{font-size:.9rem;line-height:1.5}
+.ct-top,.ct-toolbar,.ct-row-top,.ct-row-options {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.ct-top,.ct-row-top {justify-content:space-between}.ct-toolbar {margin:14px 0;align-items:end}.ct-toolbar label{flex:1;min-width:170px}
+.ct-editor>label{margin:12px 0}.ct-row{border:1px solid #dfddd6;border-radius:5px;padding:14px;margin:10px 0;background:#f9f8f5}
+.ct-row-top{margin-bottom:10px}.ct-row-options{margin-top:10px;align-items:end}.ct-check{flex-direction:row!important;align-items:center;font-weight:400!important}.ct-check input{width:auto!important}
+.ct-button {font:inherit;font-size:.85rem;color:inherit;background:#f3f0eb;border:1px solid #d8d3cb;min-height:38px;padding:8px 12px;border-radius:4px;cursor:pointer}.ct-button:disabled{opacity:.45;cursor:default}.ct-row-top button{margin-left:4px}
+.ct-preview{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f5f1;border:1px solid #d8d5ce;border-radius:4px;padding:15px;font: .85rem/1.6 monospace}
+.ct-dialog{position:fixed;inset:0;background:#0006;z-index:10000;overflow:auto;padding:24px 12px}.ct-status{color:#805539;min-height:1.4em}.ct-editor [data-ct="save"]{background:#c99075;border-color:#c99075;font-weight:600}

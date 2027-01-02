@@ -105,7 +105,7 @@ jobs:
                 break
               fi
             done
-            if "$verified" && curl -fsSL --max-time 20 "$base/$expected_asset" -o "$verify_dir/app.js" && cmp -s app.js "$verify_dir/app.js"; then
+            if "$verified" && curl -fsSL --max-time 20 "$base/$expected_asset" -o "$verify_dir/app.js" && cmp -s app.js "$verify_dir/app.js" && curl -fsSL --max-time 20 "$base/common/copy-templates.js?v=20270102-copy-templates" -o "$verify_dir/copy-templates.js" && cmp -s common/copy-templates.js "$verify_dir/copy-templates.js"; then
               echo "LIVE VERIFIED: all entry pages reference the current asset, and the served JavaScript matches the committed file."
               exit 0
             fi

@@ -1573,6 +1573,7 @@
   }
   async function openBookingDetail(nbid, historyMode='push') {
     if(!window.KishindoApp.currentStaffRole)return;
+    clearOpsTemplates();
     staffHistory(nbid,historyMode);
     State.staffDashboardLoad=(State.staffDashboardLoad||0)+1;
     State.selectedBookingNBID = nbid;
@@ -1707,6 +1708,8 @@
     // Render Ops Summary
     const summaryText = buildOperationsSummary(booking, responses);
     document.getElementById('opsSummaryOutput').innerHTML = operationsSummaryMarkup(summaryText);
+    opsTemplateRecord={booking,responses};
+    if(window.CopyTemplates){try{const data=await fetchOpsTemplates();if(!isCurrent())return;opsTemplates=data}catch{if(!isCurrent())return;opsTemplates=null}showOpsControls()}
 
     // Select the email template matching the booking stage, without assuming
     // an unknown/provisional payment state has actually been paid.
@@ -1883,6 +1886,7 @@
   }
 
   async function closeBookingDetail(historyMode='replace') {
+    clearOpsTemplates();
     closeStaffGuestEditor();
     if(!window.KishindoApp.currentStaffRole)return;
     State.staffDetailLoad=(State.staffDetailLoad||0)+1;
@@ -2072,6 +2076,96 @@
       else groupedSection('Special Requests',[{label:labels.join(' & '),values:['N/A']}]);
     }
     return lines.join('\n');
+  }
+
+
+  // Staff-only operational copy templates. The seven-heading standard above
+  // is intentionally unchanged and always remains available.
+  let opsTemplates=null,opsTemplateRecord=null,opsTemplateEditor=null;
+  const ct=()=>window.CopyTemplates;
+  const opsBaseFields=[
+    ['nbid','Booking reference','booking'],['customerNumber','Client number','booking'],['contactName','Lead guest / contact','booking'],['bookingType','Booking type','booking'],['stage','Booking stage','booking'],['bookingDate','Date of booking','booking'],['lastNight','Last night','booking'],['agentName','Agent / tour operator','booking'],['agentEmail','Agent email','booking'],['contactEmail','Booking contact email','booking'],['extras','Booking extras','booking'],['checkIn','Check-in date','booking'],['checkOut','Check-out date','booking'],
+    ['guestNames','Guest Names','booking'],['arrival','Arrival details','suite'],['departure','Departure details','suite'],['dietary','Dietary Notes','guest'],['medical','Medical / allergy notes','guest'],['bed','Bed Configuration','suite'],['roomList','Room list','suite'],['requests','Special Requests','suite'],['occupancy','Guest counts','suite']
+  ];
+  function opsCatalog(booking,responses){
+    const map=new Map(opsBaseFields.map(([key,label,scope])=>[key,{key,label,scope}]));
+    const add=(key,label,scope)=>{if(!map.has(key))map.set(key,{key,label,scope})};
+    // Use the same field labels as the actual staff guest-information editor.
+    for(const suite of booking.suites||[]){
+      const response=responses.find(r=>r.suite===suite.name)||{};
+      for(const [index,group] of staffGuestFieldGroups(booking,suite,response).entries())for(const field of group.fields){
+        if(/^HasGuest/.test(field.key))continue;
+        if(index===0)add('s:'+field.key,field.label,'suite');
+        else if(/^Guest[1-4]/.test(field.key))add('g:'+field.key.replace(/^Guest[1-4]/,''),field.label,'guest');
+      }
+    }
+    for(const [key,label] of [['Prefix','Guest prefix'],['FirstName','First name'],['Surname','Surname'],['BedConfig','Additional guest bed arrangement']])add('g:'+key,label,'guest');
+    for(const [key,label] of [['RoomConfigurationDetails','Additional bedding details'],['FlightInDetails','Legacy inbound flight details'],['FlightOutDetails','Legacy outbound flight details']])add('s:'+key,label,'suite');
+    return [...map.values()];
+  }
+  function opsRecords(booking,responses,key){
+    const suites=(booking.suites||[]).map(s=>{const form=responses.find(r=>r.suite===s.name)||{},count=evaluateSuiteCompletion(booking,s,form).guestCount;return {s,form,count}});
+    const value=v=>Array.isArray(v)?v.filter(Boolean).join(', '):v==null?'':String(v).trim();
+    const names=(form,i)=>staffGuestValue(form,'Guest'+i+'FullName');
+    if(key==='guestNames')return [{value:suites.flatMap(({form,count})=>Array.from({length:count},(_,i)=>names(form,i+1))).filter(Boolean).join(', ')}];
+    if(opsBaseFields.some(([k,,scope])=>key===k&&scope==='booking'))return [{value:['bookingDate','lastNight','checkIn','checkOut'].includes(key)&&booking[key]?formatDate(booking[key]):booking[key]}];
+    return suites.flatMap(({s,form,count})=>{
+      const row=(v,guest)=>({suite:s.name,guest,value:v}),people=fn=>Array.from({length:count},(_,i)=>row(fn(i+1),names(form,i+1)||'Guest '+(i+1)));
+      if(key.startsWith('s:'))return [row(form[key.slice(2)])];
+      if(key.startsWith('g:'))return people(i=>{const k=key.slice(2),v=staffGuestValue(form,'Guest'+i+k);return k==='DOB'&&v?formatDate(v):v});
+      if(key==='roomList')return [row(Array.from({length:count},(_,i)=>names(form,i+1)).filter(Boolean).join(', '))];
+      if(key==='occupancy')return [row(occupancyLabel(suiteOccupancy(booking,s,form)))];
+      if(key==='bed'){const primary=value(form.RoomConfiguration)||value(s.bedConfig);return [row([primary?bedLabel(booking,{...s,bedConfig:primary},{...form,RoomConfiguration:primary}):'',value(form.RoomConfigurationDetails)].filter(Boolean).join('\n'))]}
+      if(key==='arrival'||key==='departure'){
+        const inbound=key==='arrival',direction=inbound?'Inbound':'Outbound',field=inbound?'ArrivalDetails':'DepartureDetails';
+        const flight=/^no$/i.test(value(form[direction+'FlightUsed']))?'':[form[direction+'Airline'],form[direction+'FlightNumber'],form[direction+'FlightTime']].map(value).filter(Boolean).join(' · ');
+        const shared=[form[field],form[inbound?'FlightInDetails':'FlightOutDetails'],flight,...(inbound?[form.TransportMethod,form.SelfDriveDeparture,form.CheckInTime]:[])].map(value).filter(Boolean);
+        const separate=Array.from({length:count},(_,i)=>{const v=value(form['Guest'+(i+1)+field]);return v?(names(form,i+1)||'Guest '+(i+1))+': '+v:''}).filter(Boolean);
+        return [row([...new Set([...shared,...separate])].join('\n'))];
+      }
+      if(key==='requests')return [...new Set(['SpecialOccasions','AdditionalInformation','ReasonsForStayOther'].map(k=>value(form[k])).filter(Boolean))].map(v=>row(v));
+      if(key==='dietary'||key==='medical')return people(i=>{const prefix='Guest'+i,decl=value(form[prefix+(key==='dietary'?'HasDiet':'HasMed')]),note=value(form[prefix+(key==='dietary'?'DietaryRequirements':'MedicalConditions')]);return note&&!/^(?:none(?: declared)?|no|nil|n\s*\/?\s*a|not applicable)$/i.test(note)?note:/^no$/i.test(decl)?'None declared':/^yes$/i.test(decl)?'Yes':note});
+      return [];
+    });
+  }
+  async function fetchOpsTemplates(){
+    if(!DataStore.db){if(!DataStore.isLocalDevelopment())throw Error('Template service unavailable.');return {config:ct().config(JSON.parse(localStorage.getItem('kishindo_copy_templates')||'null')),version:0}}
+    const {data,error}=await DataStore.db.from('copy_template_settings').select('config,version').eq('id',1).single();
+    if(error||!data)throw Error('Copy templates could not be loaded.');
+    return {config:ct().config(data.config),version:data.version};
+  }
+  function closeOpsEditor(){opsTemplateEditor?.remove();opsTemplateEditor=null}
+  function clearOpsTemplates(){closeOpsEditor();opsTemplates=null;opsTemplateRecord=null;const host=document.getElementById('opsTemplateControls');if(host)host.textContent=''}
+  function paintOpsTemplate(id){
+    const r=opsTemplateRecord;if(!r)return;
+    const t=ct().selected(opsTemplates?.config,id);
+    const text=t?ct().format(t,k=>opsRecords(r.booking,r.responses,k),opsCatalog(r.booking,r.responses),(r.booking.suites||[]).map(s=>s.name)):buildOperationsSummary(r.booking,r.responses);
+    document.getElementById('opsSummaryOutput').innerHTML=operationsSummaryMarkup(text);
+  }
+  function showOpsControls(){
+    const host=document.getElementById('opsTemplateControls');if(!host||!opsTemplateRecord)return;
+    if(!opsTemplates){host.innerHTML='<span role="status">Custom templates unavailable. Standard notes are shown.</span> <button type="button" class="ct-button" data-ct-retry>Retry</button>';host.querySelector('[data-ct-retry]').onclick=()=>openBookingDetail(opsTemplateRecord.booking.nbid,'none');return}
+    host.innerHTML='<label>Copy template<select aria-label="Copy template">'+ct().options(opsTemplates.config,null,'Standard NightsBridge notes')+'</select></label>'+(isStaffAdmin()?'<button type="button" class="ct-button" data-ct-manage>Manage templates</button>':'');
+    host.querySelector('select').onchange=e=>paintOpsTemplate(e.target.value);
+    const manage=host.querySelector('[data-ct-manage]');if(manage)manage.onclick=manageOpsTemplates;
+    paintOpsTemplate(null);
+  }
+  function manageOpsTemplates(){
+    if(!isStaffAdmin()||!opsTemplates||!opsTemplateRecord)return;
+    const r=opsTemplateRecord,version=opsTemplates.version;
+    closeOpsEditor();const host=document.createElement('div');host.className='ct-dialog';host.setAttribute('role','dialog');host.setAttribute('aria-label','Copy and paste templates');document.body.append(host);opsTemplateEditor=host;
+    ct().mount(host,{initial:opsTemplates.config,catalog:opsCatalog(r.booking,r.responses),starterKeys:['guestNames','arrival','departure','dietary','bed','roomList','requests'],standardName:'Standard NightsBridge notes',close:closeOpsEditor,save:async config=>{
+      if(!isStaffAdmin()||opsTemplateRecord!==r)throw Error('Your access or reservation changed.');
+      if(DataStore.db){
+        const {data,error}=await DataStore.db.from('copy_template_settings').update({config,version:version+1}).eq('id',1).eq('version',version).select('config,version').maybeSingle();
+        if(error)throw Error('Could not save templates. Please retry.');
+        if(!data)throw Error('Templates changed in another session. Close and reopen the reservation, then try again.');
+        if(opsTemplateRecord!==r||!isStaffAdmin())return;
+        opsTemplates={config:ct().config(data.config),version:data.version};
+      }else if(DataStore.isLocalDevelopment()){localStorage.setItem('kishindo_copy_templates',JSON.stringify(config));opsTemplates={config,version:version+1}}
+      else throw Error('Template service unavailable.');
+      showOpsControls();
+    }});
   }
 
   // Keep literal newline separators in the DOM: copyOpsSummary reads textContent.
@@ -2654,6 +2748,7 @@ https://kishindowild.com/`;
     for(const id of ['importNightsBridgeBtn','manageTeamBtn','clearAllBookingsBtn']){const el=document.getElementById(id);if(el)el.style.display=role==='admin'?'inline-flex':'none';}
   }
   function clearStaffIdentity() {
+    clearOpsTemplates();
     closeStaffGuestEditor();
     const app=window.KishindoApp;app.currentStaffRole=null;app.currentStaffEmail=null;app.currentStaffName=null;
     State.staffDetailLoad=(State.staffDetailLoad||0)+1;State.staffDashboardLoad=(State.staffDashboardLoad||0)+1;
