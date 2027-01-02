@@ -1903,7 +1903,7 @@
   }
 
   function buildOperationsSummary(booking, responses) {
-    // Internal lodge handover: report saved information, not completion gaps.
+    // NightsBridge lodge notes: exactly the seven approved operational categories.
     // Explicit N/A, No and None are genuine answers; unknown placeholders are not.
     const captured=value=>{
       if(Array.isArray(value))return value.map(captured).filter(Boolean).join(', ');
@@ -1912,13 +1912,6 @@
       return /^(?:tbc|tbd|pending(?: submission)?|unknown|not (?:yet )?(?:confirmed|provided|known|booked)|to be (?:confirmed|advised|determined)|awaiting confirmation|[-—])$/i.test(text)?'':text;
     };
     const nameValue=value=>{const text=captured(value);return /^(?:n\s*\/?\s*a|not applicable|none|nil|no)$/i.test(text)?'':text;};
-    const dateValue=value=>{
-      const raw=captured(value);
-      if(!/^\d{4}-\d{2}-\d{2}$/.test(raw))return raw;
-      const d=new Date(raw+'T12:00:00Z');
-      return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===raw
-        ?d.toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}):raw;
-    };
     const suites=(booking.suites||[]).map(s=>{
       const form=responses.find(row=>row.suite===s.name)||{};
       const count=evaluateSuiteCompletion(booking,s,form).guestCount;
@@ -1939,77 +1932,42 @@
       else lines.push('— '+label+':',...values.map(value=>'    • '+value));
     };
     const suiteValues=key=>suites.flatMap(({s,form})=>{const value=captured(form[key]);return value?[suites.length>1?s.name+': '+value:value]:[];});
-    const guestValues=(key,format=captured)=>people.flatMap(({prefix,label,form})=>{const value=format(form[prefix+key]);return value?[label+' - '+value]:[];});
     const unique=items=>[...new Set(items.filter(Boolean))];
 
     const names=people.map(p=>p.name).filter(Boolean);
     section('Guest Names',names.length?[names.join(', ')]:[]);
-    if(!names.length)section('Booking contact',[captured(booking.contactName)]);
-    section('Booking reference',[captured(booking.nbid)]);
-    section('Stay',[ [dateValue(booking.checkIn),dateValue(booking.checkOut)].filter(Boolean).join(' to ') ]);
-    section('Birth dates',guestValues('DOB',dateValue));
-    section('Nationality',guestValues('Nationality'));
-    section('Adult / child',guestValues('Type'));
-    section('Guest mobile / WhatsApp numbers',suiteValues('GuestContactNumbers'));
-    section('Guest contact email',unique([ ...suiteValues('PrimaryEmail'), ...(!suiteValues('PrimaryEmail').length?[captured(booking.contactEmail)]:[]) ]));
-    section('Emergency contact details',suiteValues('EmergencyContactDetails'));
 
-    for(const [direction,field] of [['arrival','ArrivalDetails'],['departure','DepartureDetails']]){
-      const label=direction==='arrival'?'Arrival details':'Departure details';
-      const shared=suites.flatMap(({s,form})=>{
-        const value=unique([captured(form[field]),captured(form[direction==='arrival'?'FlightInDetails':'FlightOutDetails'])]).join('; ');
-        return value?[suites.length>1?s.name+': '+value:value]:[];
-      });
-      section(label,unique([...shared,...guestValues(field)]));
-    }
-    section('Transport method',suiteValues('TransportMethod'));
-    section('Self-drive departure town',suiteValues('SelfDriveDeparture'));
-    section('Approximate check-in time',suiteValues('CheckInTime'));
-    section('Insurance',unique([...suiteValues('InsuranceDetails'),...guestValues('InsuranceDetails')]));
-
-    section('Rooming list',suites.map(({s,form,people})=>{
-      const names=people.map(p=>p.name).filter(Boolean).join(' & ');
-      const occ=suiteOccupancy(booking,s,form);
-      const split=[occ.adults?occ.adults+' adult'+(occ.adults===1?'':'s'):'',occ.children?occ.children+' child'+(occ.children===1?'':'ren'):''].filter(Boolean).join(', ');
-      const hasCount=Number(s.guestCount)>0||Number(booking.guestCount)>0||people.some(p=>p.name);
-      const occupancy=hasCount?occ.count+' guest'+(occ.count===1?'':'s')+(split?' ('+split+')':''):'';
-      return s.name+(names?': '+names:'')+(occupancy?' — '+occupancy:'');
-    }));
-    const flights=[];
-    for(const {s,form,people} of suites){
-      for(const direction of FLIGHT_DIRECTIONS){
+    // Put transport and actual structured flights inside the corresponding travel
+    // notes, not in separate headings. Never add an unconfirmed-flight placeholder.
+    for(const [direction,field,flightDirection] of [['arrival','ArrivalDetails','Inbound'],['departure','DepartureDetails','Outbound']]){
+      const shared=[];
+      const separate=[];
+      for(const {s,form,people} of suites){
         const renderFlight=prefix=>{
-          const val=key=>captured(form[prefix+direction+key]);
-          const used=val('FlightUsed');
-          if(/^no$/i.test(used))return 'No flight';
-          const details=[val('Airline'),val('FlightNumber'),normalizeFlightTime(val('FlightTime'))||val('FlightTime')].filter(Boolean).join(' · ');
-          return details||(/^yes$/i.test(used)?'Flight':used);
+          const val=key=>captured(form[prefix+flightDirection+key]);
+          if(/^no$/i.test(val('FlightUsed')))return '';
+          return [val('Airline'),val('FlightNumber'),normalizeFlightTime(val('FlightTime'))||val('FlightTime')].filter(Boolean).join(' · ');
         };
         const main=renderFlight('');
-        if(main)flights.push(s.name+' '+direction.toLowerCase()+': '+main);
-        for(const p of people){const detail=renderFlight(p.prefix);if(detail&&detail!==main)flights.push(p.label+' '+direction.toLowerCase()+': '+detail);}
+        const entries=unique([captured(form[field]),captured(form[direction==='arrival'?'FlightInDetails':'FlightOutDetails']),main]);
+        if(direction==='arrival'){
+          if(captured(form.TransportMethod))entries.push('Transport: '+captured(form.TransportMethod));
+          if(captured(form.SelfDriveDeparture))entries.push('Departure town: '+captured(form.SelfDriveDeparture));
+          if(captured(form.CheckInTime))entries.push('Approximate check-in: '+captured(form.CheckInTime));
+        }
+        if(entries.length)shared.push((suites.length>1?s.name+': ':'')+entries.join('; '));
+        for(const p of people){
+          const text=captured(form[p.prefix+field]),flight=renderFlight(p.prefix);
+          const details=unique([text,flight&&flight!==main?flight:'']);
+          if(details.length)separate.push(p.label+' - '+details.join('; '));
+        }
       }
+      section(direction==='arrival'?'Arrival details':'Departure details',unique([...shared,...separate]));
     }
-    section('Inbound / outbound flights',flights);
-    section('Bed configuration',suites.flatMap(({s,form})=>{
-      const primary=captured(form.RoomConfiguration)||captured(s.bedConfig);
-      const notes=captured(form.RoomConfigurationDetails);
-      const result=[];
-      if(primary)result.push(s.name+' - '+bedLabel(booking,{...s,bedConfig:primary},{...form,RoomConfiguration:primary}));
-      else if((form.Guest3BedConfig||form.Guest4BedConfig))result.push(s.name+' - '+[captured(form.Guest3BedConfig),captured(form.Guest4BedConfig)].filter(Boolean).join(' + '));
-      if(notes&&notes!==primary)result.push(s.name+' - '+notes);
-      return result;
-    }));
-    section('Reasons for stay / interests',suiteValues('ReasonsForStay'));
-    section('Other specific interests',suiteValues('ReasonsForStayOther'));
-    section('Special instructions',unique([...suiteValues('SpecialOccasions'),...suiteValues('AdditionalInformation')]));
-    section('Previous visits',people.flatMap(({prefix,label,form})=>{
-      const visited=captured(form[prefix+'VisitedBefore']),year=captured(form[prefix+'VisitYear']);
-      return visited||year?[label+' - '+[visited,!/^no$/i.test(visited)?year:''].filter(Boolean).join(' · ')]:[];
-    }));
-    section('How guests heard about us',suiteValues('HowDidYouHear'));
 
-    for(const [title,flag,detail] of [['Dietary Notes','HasDiet','DietaryRequirements'],['Allergies or Medical Notes','HasMed','MedicalConditions']]){
+    // Food allergies belong with diet; the separate medical declaration remains
+    // available in the form/client report and is never copied into these notes.
+    const flag='HasDiet',detail='DietaryRequirements';
       const notes=people.map(({prefix,label,form})=>{
         const declared=captured(form[prefix+flag]),value=captured(form[prefix+detail]);
         // Retain recorded notes even if a contradictory No was saved later.
@@ -2019,8 +1977,23 @@
         return value?label+' - '+value:'';
       });
       const allNo=people.length>0&&notes.every((v,i)=>v===people[i].label+' - None declared');
-      section(title,allNo?['None declared']:notes);
-    }
+      section('Dietary Notes',allNo?['None declared']:notes);
+    section('Bed Configuration',suites.flatMap(({s,form})=>{
+      const primary=captured(form.RoomConfiguration)||captured(s.bedConfig);
+      const notes=captured(form.RoomConfigurationDetails);
+      const result=[];
+      if(primary)result.push(s.name+' - '+bedLabel(booking,{...s,bedConfig:primary},{...form,RoomConfiguration:primary}));
+      else if((form.Guest3BedConfig||form.Guest4BedConfig))result.push(s.name+' - '+[captured(form.Guest3BedConfig),captured(form.Guest4BedConfig)].filter(Boolean).join(' + '));
+      if(notes&&notes!==primary)result.push(s.name+' - '+notes);
+      return result;
+    }));
+    section('Room list',suites.map(({s,people})=>{
+      const names=people.map(p=>p.name).filter(Boolean).join(' & ');
+      return s.name+(names?': '+names:'');
+    }));
+    // The NightsBridge Special Instructions column maps to ReasonsForStayOther.
+    // Keep those instructions and actual requests together under the approved heading.
+    section('Special Requests',unique([...suiteValues('SpecialOccasions'),...suiteValues('AdditionalInformation'),...suiteValues('ReasonsForStayOther')]));
     return lines.join('\n');
   }
 

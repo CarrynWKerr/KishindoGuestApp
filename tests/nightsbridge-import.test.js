@@ -337,8 +337,8 @@ test('imported instructions preserve existing interests and celebrations', async
   response=h.responses.get('87654321_Tibo');
   assert.equal(response.ReasonsForStayOther,'Landscape photography');
   const ops=h.buildOperationsSummary(h.bookings[0],[response]);
-  assert.match(ops,/Other specific interests: Landscape photography/);
-  assert.match(ops,/Special instructions: Anniversary/);
+  assert.match(ops,/Special Requests:\n    • Anniversary\n    • Landscape photography/);
+  assert.doesNotMatch(ops,/Other specific interests:|Special instructions:/);
   const el={innerHTML:''}; h.doc.getElementById=()=>el;
   h.renderRoomingDetailCards(h.bookings[0],[response]);
   assert.match(el.innerHTML,/Other specific interests:<\/strong> Landscape photography/);
@@ -790,7 +790,7 @@ test('staff detail identifies outstanding fields while the operations report con
  assert.match(el.innerHTML,/Guest 2: nationality/);
  assert.match(el.innerHTML,/Example allergy/);
  const summary=h.buildOperationsSummary(b,[r]);
- assert.match(summary,/Example Guest - Example allergy/);
+ assert.doesNotMatch(summary,/Example allergy|Allergies or Medical Notes/);
  assert.match(summary,/Example Guest - Example diet/);
  assert.doesNotMatch(summary,/outstanding|Guest 2: date of birth|Guest 2: nationality/i);
  assert.match(summary,/Tibo - Twin Beds/);
@@ -1192,11 +1192,11 @@ test('copyable lodge handover omits unknown details and includes explicit negati
  for(let i=1;i<=4;i++){r[`Guest${i}HasDiet`]='No';r[`Guest${i}HasMed`]='No';}
  report=h.buildOperationsSummary(b,[r]);
  assert.match(report,/Dietary Notes: None declared/);
- assert.match(report,/Allergies or Medical Notes: None declared/);
+ assert.doesNotMatch(report,/Allergies or Medical Notes:/);
  r.Guest3HasDiet='Yes';r.Guest3DietaryRequirements='Gluten free';r.Guest4HasMed='Yes';r.Guest4MedicalConditions='Example allergy';
  report=h.buildOperationsSummary(b,[r]);
  assert.match(report,/Ussuri Guest 3 - Gluten free/);
- assert.match(report,/Ussuri Guest 4 - Example allergy/);
+ assert.doesNotMatch(report,/Example allergy|Allergies or Medical Notes/);
  assert.doesNotMatch(report,/outstanding/i);
 });
 
@@ -1306,11 +1306,24 @@ test('operations copy gives every embedded line a visible nested bullet and esca
  const h=harness(),b={nbid:'12345678',checkIn:'2027-02-01',checkOut:'2027-02-03',guestCount:2,suites:[{name:'Tibo',guestCount:2}]};
  const r={suite:'Tibo',Guest1FullName:'Synthetic One',Guest2FullName:'Synthetic Two',GuestContactNumbers:'Person One 000 000 0000\r\nPerson Two 000 000 0001',ArrivalDetails:'Vehicle <example> & trailer\nDriving from town',DepartureDetails:'Vehicle\rDriving to town',Guest1HasDiet:'Yes',Guest1DietaryRequirements:'No peanuts\nNo shellfish',AdditionalInformation:'Note one\n\nNote two'};
  const before=JSON.stringify(r),summary=h.buildOperationsSummary(b,[r]);
- for(const expected of ['— Guest mobile / WhatsApp numbers:\n    • Person One 000 000 0000\n    • Person Two 000 000 0001','— Arrival details:\n    • Vehicle <example> & trailer\n    • Driving from town','— Departure details:\n    • Vehicle\n    • Driving to town','— Dietary Notes:\n    • Synthetic One - No peanuts\n    • No shellfish','— Special instructions:\n    • Note one\n    • Note two'])assert.ok(summary.includes(expected),expected);
+ for(const expected of ['— Arrival details:\n    • Vehicle <example> & trailer\n    • Driving from town','— Departure details:\n    • Vehicle\n    • Driving to town','— Dietary Notes:\n    • Synthetic One - No peanuts\n    • No shellfish','— Special Requests:\n    • Note one\n    • Note two'])assert.ok(summary.includes(expected),expected);
  assert.ok(summary.split('\n').every(line=>line.startsWith('— ')||line.startsWith('    • ')));
+ assert.doesNotMatch(summary,/000 000 000[01]|Guest mobile|Booking reference|Birth dates/);
  const preview=h.operationsSummaryMarkup(summary);
  assert.match(preview,/class="ops-summary-line is-detail">    • Vehicle &lt;example&gt; &amp; trailer<\/span>/);
  assert.equal(preview.split('\n').length,summary.split('\n').length);
  assert.equal(preview.replace(/<\/?span[^>]*>/g,'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&'),summary);
  assert.equal(JSON.stringify(r),before);
+});
+
+
+test('NightsBridge operational notes contain exactly Sharon-approved categories in order, with no private administrative information',()=>{
+ const h=harness();
+ const b={nbid:'12345678',contactName:'Booking contact',contactEmail:'synthetic@example.invalid',checkIn:'2027-03-01',checkOut:'2027-03-04',guestCount:2,suites:[{name:'Tibo',guestCount:2,adultCount:2,childCount:0,bedConfig:'King Bed'}]};
+ const r={suite:'Tibo',Guest1FullName:'Example One',Guest2FullName:'Example Two',Guest1DOB:'1980-02-03',Guest1Nationality:'Example country',Guest1Type:'Adult',Guest1HasMed:'Yes',Guest1MedicalConditions:'Private medical note',Guest1HasDiet:'Yes',Guest1DietaryRequirements:'Peanut allergy',Guest2HasDiet:'No',GuestContactNumbers:'Private phone',Guest1InsuranceDetails:'Private personal insurance',InsuranceDetails:'Private insurance',EmergencyContactDetails:'Private emergency contact',PrimaryEmail:'Private contact email',HowDidYouHear:'Private marketing answer',Guest1VisitedBefore:'Yes',Guest1VisitYear:'1994',ReasonsForStay:'Photography',ReasonsForStayOther:'Imported special instruction',SpecialOccasions:'Anniversary',AdditionalInformation:'Extra pillows',ArrivalDetails:'Meet at airport',DepartureDetails:'Transfer at 09:00',InboundFlightUsed:'Yes',InboundAirline:'Example Airways',InboundFlightNumber:'EX123',InboundFlightTime:'10:30',OutboundFlightUsed:'Yes',OutboundAirline:'Example Airways',OutboundFlightNumber:'EX456',OutboundFlightTime:'12:30',TransportMethod:'Road shuttle',CheckInTime:'14h00',RoomConfiguration:'Twin Beds'};
+ const before=JSON.stringify([b,r]), summary=h.buildOperationsSummary(b,[r]);
+ assert.deepEqual(summary.split('\n').filter(line=>line.startsWith('— ')).map(line=>line.slice(2,line.indexOf(':'))),['Guest Names','Arrival details','Departure details','Dietary Notes','Bed Configuration','Room list','Special Requests']);
+ for(const value of ['Example One','Example Two','Meet at airport','EX123','10:30','Transfer at 09:00','EX456','12:30','Peanut allergy','Twin Beds','Tibo: Example One & Example Two','Imported special instruction','Anniversary','Extra pillows'])assert.ok(summary.includes(value),value);
+ assert.doesNotMatch(summary,/Private|1980|1994|Example country|12345678|synthetic@example|outstanding|Adult \/ child|Photography/);
+ assert.equal(JSON.stringify([b,r]),before);
 });
